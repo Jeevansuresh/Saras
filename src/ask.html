@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>Ask Saras</title>
+    <style>
+      html, body { margin: 0; background: transparent; font-family: "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+      form {
+        margin: 10px; padding: 10px 12px; display: flex; gap: 10px; align-items: center;
+        background: rgba(17, 24, 39, 0.96); border: 1px solid rgba(59, 130, 246, 0.6);
+        border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      }
+      .buddy { width: 0; height: 0; border-left: 7px solid transparent; border-right: 7px solid transparent;
+        border-bottom: 14px solid #3b82f6; transform: rotate(-30deg); flex: none; }
+      input {
+        flex: 1; font: inherit; font-size: 15px; color: #f9fafb; background: transparent;
+        border: none; outline: none;
+      }
+      input::placeholder { color: #9ca3af; }
+      .hint { color: #6b7280; font-size: 12px; flex: none; }
+    </style>
+  </head>
+  <body>
+    <form id="askForm">
+      <div class="buddy"></div>
+      <input id="questionInput" placeholder="ask saras about your screen…" autocomplete="off" />
+      <span class="hint">enter ↵ · esc</span>
+    </form>
+    <script src="ask.js"></script>
+  </body>
+</html>

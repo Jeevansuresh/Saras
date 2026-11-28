@@ -1,0 +1,12 @@
+{
+  "workerBaseURL": "http://127.0.0.1:8787",
+  "model": "claude-opus-5-5",
+  "effort": "low",
+  "showSarasAlways": true,
+  "speechToTextModel": "saaras:v4",
+  "speechToTextMode": "codemix",
+  "speechToTextLanguageCode": "ta-IN",
+  "textToSpeechModel": "bulbul:v3",
+  "textToSpeechSpeaker": "shubh",
+  "textToSpeechPace": 1.05
+}

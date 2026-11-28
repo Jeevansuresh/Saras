@@ -1,28 +1,19 @@
 {
-  "name": "wisprx-scaler",
+  "name": "saras",
+  "productName": "Saras",
   "version": "0.1.0",
+  "description": "Saras: an AI buddy next to your cursor that sees your screen, talks, and points.",
+  "main": "src/main.js",
   "private": true,
-  "description": "A cross-platform, voice-first AI tutor prototype",
-  "main": "electron/main.cjs",
+  "license": "MIT",
   "scripts": {
-    "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron . --dev\"",
-    "build": "tsc --noEmit && vite build",
-    "start": "electron ."
+    "start": "electron .",
+    "worker": "cd worker && npx wrangler dev --port 8787"
   },
   "dependencies": {
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "ws": "^8.23.0"
+    "uiohook-napi": "^1.5.4"
   },
   "devDependencies": {
-    "@types/node": "^22.15.0",
-    "@types/react": "^19.1.0",
-    "@types/react-dom": "^19.1.0",
-    "@vitejs/plugin-react": "^4.4.1",
-    "concurrently": "^9.1.2",
-    "electron": "^36.2.0",
-    "typescript": "~5.8.3",
-    "vite": "^6.3.5",
-    "wait-on": "^8.0.3"
+    "electron": "^33.2.1"
   }
 }
