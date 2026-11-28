@@ -7,7 +7,7 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 ## How it works
 
 1. Hold **Ctrl + Alt** and talk in Tamil, English, or a mix. The buddy shows a waveform while it records.
-2. Let go. The recording goes to Sarvam speech-to-text (`saaras:v4`, codemix mode), which writes Tamil words in Tamil script and English words in English.
+2. Let go. While you talk, your voice streams to Sarvam's live speech-to-text (`saaras:v4`, codemix mode), so the transcript is ready right away. Tamil words come back in Tamil script and English words in English. If the live connection fails, Saras uploads the recording instead.
 3. For a regular question, every display is captured once. For an area question, Saras captures only the selected display after you confirm. Saras's own protected windows are left out of captures.
 4. The screenshots and your words go to Claude through the Worker's `/chat` route. Claude replies in the same language mix you used.
 5. Saras speaks the reply with Sarvam text-to-speech (`bulbul:v3`). If Sarvam fails, it falls back to the built-in Windows voice.
@@ -65,10 +65,12 @@ npm start
 | `workerBaseURL` | `http://127.0.0.1:8787` | You can also set this with the `SARAS_WORKER_URL` environment variable. |
 | `model` | `claude-opus-5-5` | Can also be `claude-sonnet-5-5`. You can switch it from the tray. |
 | `effort` | `low` | Claude's reasoning effort. Low keeps voice replies fast. |
+| `useThinking` | `false` | Let Claude think before answering. Smarter on hard questions, but adds seconds before Saras starts talking. |
 | `showSarasAlways` | `true` | If `false`, the buddy only shows up during a conversation. |
 | `speechToTextModel` | `saaras:v4` | Sarvam speech-to-text model. |
 | `speechToTextMode` | `codemix` | `codemix` keeps English words in English. Other options: `transcribe`, `translit`, `translate`. |
 | `speechToTextLanguageCode` | `ta-IN` | Use `unknown` to auto-detect the language. |
+| `useLiveTranscription` | `true` | Stream your voice to Sarvam while you hold the keys, so the transcript is ready the moment you let go. If that fails, Saras uploads the recording instead. |
 | `textToSpeechModel` | `bulbul:v3` | Sarvam voice model. |
 | `textToSpeechSpeaker` | `shubh` | Sarvam voice name. Others include `priya`, `ritu`, `kavitha`, `gokul`, `vijay`. |
 | `textToSpeechPace` | `1.05` | Speaking speed, from 0.5 to 2.0. |

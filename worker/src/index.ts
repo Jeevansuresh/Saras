@@ -8,6 +8,8 @@
  *   POST /chat        → Anthropic Messages API (streaming)
  *   POST /transcribe  → Sarvam speech-to-text (saaras), multipart audio in, JSON out
  *   POST /tts         → Sarvam text-to-speech (bulbul), JSON in, JSON (base64 audio) out
+ *   GET  /transcribe-stream (WebSocket) → Sarvam real-time speech-to-text,
+ *        relayed both ways so the key never leaves the Worker
  */
 
 interface Env {
@@ -17,11 +19,25 @@ interface Env {
 
 const sarvamSpeechToTextURL = "https://api.sarvam.ai/speech-to-text";
 const sarvamTextToSpeechURL = "https://api.sarvam.ai/text-to-speech";
+const sarvamRealtimeSpeechToTextURL = "https://api.sarvam.ai/speech-to-text-realtime/ws";
+// Query parameters the app may pass through to Sarvam's real-time endpoint.
+const realtimeSpeechToTextParameters = [
+  "language_code", "model", "mode", "endpointing", "encoding", "sample_rate", "stream_type", "prompt", "keyterms",
+];
 const maximumChatRequestBytes = 30_000_000;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/transcribe-stream") {
+      try {
+        return await handleRealtimeTranscription(request, env, url);
+      } catch (error) {
+        console.error("[/transcribe-stream] Unhandled error:", error);
+        return jsonResponse({ error: String(error) }, 500);
+      }
+    }
 
     if (request.method !== "POST") {
       return new Response("Method not allowed", { status: 405 });
@@ -47,6 +63,56 @@ export default {
     return new Response("Not found", { status: 404 });
   },
 };
+
+/**
+ * Opens Sarvam's real-time speech-to-text WebSocket with the key in a header
+ * and relays messages between it and the app's WebSocket, unchanged.
+ */
+async function handleRealtimeTranscription(request: Request, env: Env, url: URL): Promise<Response> {
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return jsonResponse({ error: "expected a WebSocket upgrade" }, 426);
+  }
+
+  const upstreamURL = new URL(sarvamRealtimeSpeechToTextURL);
+  for (const name of realtimeSpeechToTextParameters) {
+    const value = url.searchParams.get(name);
+    if (value) upstreamURL.searchParams.set(name, value);
+  }
+
+  const upstreamResponse = await fetch(upstreamURL.toString(), {
+    headers: { Upgrade: "websocket", "api-subscription-key": env.SARVAM_API_KEY },
+  });
+  const upstreamSocket = upstreamResponse.webSocket;
+  if (!upstreamSocket) {
+    const detail = await upstreamResponse.text().catch(() => "");
+    return jsonResponse({ error: `Sarvam refused the WebSocket (HTTP ${upstreamResponse.status})`, detail: detail.slice(0, 300) }, 502);
+  }
+  upstreamSocket.accept();
+
+  const [appSocket, relaySocket] = Object.values(new WebSocketPair());
+  relaySocket.accept();
+
+  // 1005, 1006 and 1015 are reserved and can't be sent in a close frame.
+  const sendableCloseCode = (code: number) => (code >= 1000 && code < 5000 && ![1005, 1006, 1015].includes(code) ? code : 1000);
+  const closeBoth = (code: number, reason: string) => {
+    for (const socket of [relaySocket, upstreamSocket]) {
+      try { socket.close(sendableCloseCode(code), reason.slice(0, 120)); } catch { /* already closed */ }
+    }
+  };
+
+  relaySocket.addEventListener("message", (event) => {
+    try { upstreamSocket.send(event.data); } catch { closeBoth(1011, "upstream send failed"); }
+  });
+  upstreamSocket.addEventListener("message", (event) => {
+    try { relaySocket.send(event.data); } catch { closeBoth(1011, "app send failed"); }
+  });
+  relaySocket.addEventListener("close", (event) => closeBoth(event.code, event.reason || "app closed"));
+  upstreamSocket.addEventListener("close", (event) => closeBoth(event.code, event.reason || "sarvam closed"));
+  relaySocket.addEventListener("error", () => closeBoth(1011, "app socket error"));
+  upstreamSocket.addEventListener("error", () => closeBoth(1011, "sarvam socket error"));
+
+  return new Response(null, { status: 101, webSocket: appSocket });
+}
 
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {

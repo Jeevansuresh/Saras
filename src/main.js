@@ -41,14 +41,20 @@ const defaultConfiguration = {
   // https://<name>.<subdomain>.workers.dev URL once the Worker is deployed.
   workerBaseURL: "http://127.0.0.1:8787",
   model: "claude-opus-5-5",
-  // Low effort keeps voice replies snappy. Thinking stays adaptive.
+  // Low effort keeps voice replies snappy.
   effort: "low",
+  // Extended thinking adds seconds before the first word; off for voice.
+  useThinking: false,
   showSarasAlways: true,
   // Sarvam speech-to-text: saaras:v4 in codemix mode keeps Tamil words in
   // Tamil script and English words in English ("unknown" = auto-detect).
   speechToTextModel: "saaras:v4",
   speechToTextMode: "codemix",
   speechToTextLanguageCode: "ta-IN",
+  // Stream the mic to Sarvam real-time speech-to-text while the keys are held,
+  // so the transcript is ready right after release. The WAV upload stays as
+  // the fallback.
+  useLiveTranscription: true,
   // Sarvam text-to-speech (bulbul). Replies with Tamil script use ta-IN,
   // English-only replies use en-IN.
   textToSpeechModel: "bulbul:v3",
@@ -291,6 +297,13 @@ function startCaptionSpeech(text, estimatedDurationMs) {
       if (progress >= 1) clearInterval(captionSpeechTimer);
     }, 60);
   }
+}
+
+/** Grows the caption text while a streamed reply is still arriving. */
+function extendCaptionText(text) {
+  if (!activeCaptionText || !captionSettings.showCaptions) return;
+  activeCaptionText = String(text || "").trim();
+  sendToCaptionWindow("caption-show", { text: activeCaptionText, visibleCharacters: activeCaptionVisibleCharacters });
 }
 
 function updateCaptionProgress(visibleCharacters) {
@@ -730,6 +743,23 @@ function stepBuddyAnimation() {
  * Sends a push-to-talk WAV recording to Sarvam speech-to-text via the Worker
  * and returns the transcript text.
  */
+/** WebSocket URL of the Worker's real-time speech-to-text relay, or null when off. */
+function buildLiveTranscriptionURL() {
+  if (!configuration.useLiveTranscription) return null;
+  const workerURL = new URL(configuration.workerBaseURL);
+  workerURL.protocol = workerURL.protocol === "https:" ? "wss:" : "ws:";
+  workerURL.pathname = `${workerURL.pathname.replace(/\/$/, "")}/transcribe-stream`;
+  workerURL.search = new URLSearchParams({
+    language_code: configuration.speechToTextLanguageCode,
+    model: configuration.speechToTextModel,
+    mode: configuration.speechToTextMode,
+    endpointing: "manual",
+    encoding: "linear16",
+    sample_rate: "16000",
+  }).toString();
+  return workerURL.toString();
+}
+
 async function transcribeRecordingWithSarvam(wavBytes) {
   const multipartForm = new FormData();
   multipartForm.append("file", new Blob([wavBytes], { type: "audio/wav" }), "speech.wav");
@@ -756,7 +786,7 @@ async function transcribeRecordingWithSarvam(wavBytes) {
  * pass-through proxy at /chat (not /v1/messages) that holds the API key, so
  * the app builds the Messages API body itself, exactly like the Mac client.
  */
-async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, selectedArea = false, annotatedArea = false }) {
+async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, selectedArea = false, annotatedArea = false, onTextDelta = null }) {
   const currentUserContentBlocks = [];
   for (const labeledImage of labeledImages) {
     currentUserContentBlocks.push({
@@ -779,10 +809,10 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
     max_tokens: 8000,
     stream: true,
     system: companionVoiceResponseSystemPrompt,
-    thinking: { type: "adaptive" },
     output_config: { effort: configuration.effort },
     messages,
   };
+  if (configuration.useThinking) requestBody.thinking = { type: "adaptive" };
   if (selectedArea) requestBody.selected_area = true;
   if (annotatedArea) requestBody.annotated_area = true;
 
@@ -825,6 +855,7 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
       }
       if (eventPayload.type === "content_block_delta" && eventPayload.delta?.type === "text_delta") {
         accumulatedResponseText += eventPayload.delta.text;
+        onTextDelta?.(accumulatedResponseText);
       } else if (eventPayload.type === "message_delta" && eventPayload.delta?.stop_reason) {
         stopReason = eventPayload.delta.stop_reason;
       } else if (eventPayload.type === "error") {
@@ -1297,49 +1328,113 @@ function speakWithWindowsVoice(text, captionText = text) {
   });
 }
 
-/**
- * Speaks a reply with Sarvam. Long replies are split into several requests:
- * the first chunk starts playing as soon as it arrives while later chunks are
- * fetched and queued behind it. Falls back to the Windows voice if Sarvam
- * fails before any audio played.
- */
-async function speakResponse(text, responseAbortSignal, turnId) {
-  const languageCode = tamilScriptPattern.test(text) ? "ta-IN" : "en-IN";
-  const textChunks = splitTextForTextToSpeech(text);
-  let hasStartedPlayback = false;
+// A sentence ends at . ! ? or the Devanagari danda followed by whitespace, or at a newline.
+const sentenceBoundaryPattern = /[.!?।]+["')\]]*\s+|\n+/g;
+// After the first sentence, batch text into requests of at least this size so
+// there are fewer round trips while earlier audio is already playing.
+const minimumLaterSpeechChunkCharacters = 140;
+const pointTagAtEndPattern = /\[POINT:[^\]]*\]\s*$/;
 
-  try {
-    let captionSearchFrom = 0;
-    for (const textChunk of textChunks) {
-      const audioChunks = await fetchSarvamSpeechAudio(textChunk, languageCode, responseAbortSignal);
+/**
+ * Speaks a Claude reply while it is still streaming. Each finished sentence
+ * (or batch of sentences) goes to Sarvam right away; requests run in
+ * parallel but play strictly in order. The first audio usually starts a
+ * couple of seconds after Claude's first sentence, instead of after the
+ * whole reply plus one long TTS request.
+ *
+ * push(fullTextSoFar) is called on every text delta; finish(fullText) once
+ * the stream ends. Anything from a "[" onward is held back until finish so a
+ * trailing [POINT:...] tag is never read aloud.
+ */
+function createStreamingSpeaker(responseAbortSignal, turnId) {
+  let consumedLength = 0;
+  let spokenText = "";
+  let languageCode = null;
+  let hasStartedPlayback = false;
+  let speechError = null;
+  let queuedChunkCount = 0;
+  let playbackChain = Promise.resolve();
+
+  function queueChunk(rawChunk) {
+    const textChunk = rawChunk.trim();
+    if (!textChunk) return;
+    // Once any Tamil appears, stay on the Tamil voice for the rest of the reply.
+    if (tamilScriptPattern.test(textChunk)) languageCode = "ta-IN";
+    const chunkLanguageCode = languageCode || "en-IN";
+    const captionStart = spokenText ? spokenText.length + 1 : 0;
+    spokenText = spokenText ? `${spokenText} ${textChunk}` : textChunk;
+    const captionEnd = spokenText.length;
+    queuedChunkCount += 1;
+
+    // Start the request now; play it only after every earlier chunk.
+    const audioPromise = fetchSarvamSpeechAudio(textChunk, chunkLanguageCode, responseAbortSignal);
+    audioPromise.catch(() => {});
+    playbackChain = playbackChain.then(async () => {
+      if (speechError || responseAbortSignal.aborted) return;
+      let audioChunks;
+      try {
+        audioChunks = await audioPromise;
+      } catch (error) {
+        speechError = error;
+        return;
+      }
       if (responseAbortSignal.aborted) return;
-      if (!hasStartedPlayback) startCaptionSpeech(text);
-      const textChunkStart = Math.max(captionSearchFrom, text.indexOf(textChunk, captionSearchFrom));
-      const textChunkEnd = textChunkStart + textChunk.length;
-      captionSearchFrom = textChunkEnd;
+      if (!hasStartedPlayback) startCaptionSpeech(spokenText);
+      else extendCaptionText(spokenText);
       for (let audioIndex = 0; audioIndex < audioChunks.length; audioIndex += 1) {
-        const audioBytes = audioChunks[audioIndex];
-        const captionStart = textChunkStart + Math.floor((textChunk.length * audioIndex) / audioChunks.length);
-        const captionEnd = textChunkStart + Math.floor((textChunk.length * (audioIndex + 1)) / audioChunks.length);
+        const pieceStart = captionStart + Math.floor(((captionEnd - captionStart) * audioIndex) / audioChunks.length);
+        const pieceEnd = captionStart + Math.floor(((captionEnd - captionStart) * (audioIndex + 1)) / audioChunks.length);
         isTextToSpeechPlaying = true;
         sendToAudioEngine(hasStartedPlayback ? "tts-enqueue" : "tts-play", {
-          audioBytes, mimeType: "audio/mpeg", captionStart, captionEnd, turnId,
+          audioBytes: audioChunks[audioIndex], mimeType: "audio/mpeg",
+          captionStart: pieceStart, captionEnd: pieceEnd, turnId,
         });
         hasStartedPlayback = true;
       }
-    }
-    // voiceState flips to "responding" when the audio window reports playback.
-  } catch (error) {
-    if (responseAbortSignal.aborted) return;
-    console.warn("⚠️ Sarvam text-to-speech error:", error.message);
-    if (!hasStartedPlayback) {
-      setVoiceState("responding");
-      await speakWithWindowsVoice(text, text);
-      return;
-    }
-  } finally {
-    if (hasStartedPlayback && !responseAbortSignal.aborted) sendToAudioEngine("tts-input-complete", { turnId });
+    });
   }
+
+  function queueText(text) {
+    for (const piece of splitTextForTextToSpeech(text)) queueChunk(piece);
+  }
+
+  return {
+    push(fullTextSoFar) {
+      if (responseAbortSignal.aborted || speechError) return;
+      const bracketIndex = fullTextSoFar.indexOf("[");
+      const speakableText = bracketIndex === -1 ? fullTextSoFar : fullTextSoFar.slice(0, bracketIndex);
+      const pendingText = speakableText.slice(consumedLength);
+      let lastBoundaryEnd = 0;
+      for (const match of pendingText.matchAll(sentenceBoundaryPattern)) lastBoundaryEnd = match.index + match[0].length;
+      if (lastBoundaryEnd === 0) return;
+      if (queuedChunkCount > 0 && lastBoundaryEnd < minimumLaterSpeechChunkCharacters) return;
+      queueText(pendingText.slice(0, lastBoundaryEnd));
+      consumedLength += lastBoundaryEnd;
+    },
+
+    /** Speaks whatever is left, waits for every request, then closes the queue. */
+    async finish(fullText) {
+      if (!responseAbortSignal.aborted && !speechError) {
+        const finalSpeakableText = fullText.replace(pointTagAtEndPattern, "");
+        queueText(finalSpeakableText.slice(consumedLength));
+        consumedLength = finalSpeakableText.length;
+      }
+      await playbackChain;
+      if (responseAbortSignal.aborted) return;
+      if (speechError) console.warn("⚠️ Sarvam text-to-speech error:", speechError.message);
+      if (hasStartedPlayback) {
+        sendToAudioEngine("tts-input-complete", { turnId });
+      } else if (speechError && spokenText) {
+        setVoiceState("responding");
+        await speakWithWindowsVoice(spokenText, spokenText);
+      }
+    },
+
+    /** Drops anything not yet played (used when the reply turns out to be a refusal). */
+    discard() {
+      speechError = speechError || new Error("discarded");
+    },
+  };
 }
 
 // MARK: - Push To Talk
@@ -1363,7 +1458,7 @@ function handlePushToTalkPressed() {
   setVoiceState("listening");
   latestAudioLevel = 0;
 
-  sendToAudioEngine("recording-start", { sessionId });
+  sendToAudioEngine("recording-start", { sessionId, liveTranscriptionURL: buildLiveTranscriptionURL() });
 }
 
 async function handlePushToTalkReleased() {
@@ -1374,8 +1469,9 @@ async function handlePushToTalkReleased() {
   const finishedRecording = await new Promise((resolve) => {
     resolvePendingRecording = resolve;
     sendToAudioEngine("recording-finish", { sessionId });
-    // Hard ceiling in case the audio window never answers.
-    setTimeout(() => resolve(null), 5000);
+    // Hard ceiling in case the audio window never answers (it may wait up
+    // to 2.5 s for the live transcript).
+    setTimeout(() => resolve(null), 8000);
   });
   resolvePendingRecording = null;
   if (sessionId !== pushToTalkSessionCounter || isAppQuitting) return;
@@ -1387,8 +1483,11 @@ async function handlePushToTalkReleased() {
     return;
   }
 
-  let transcript = "";
-  try {
+  let transcript = finishedRecording.liveTranscript || "";
+  if (transcript) {
+    console.log("⚡ Live transcript ready on release");
+  } else try {
+    if (configuration.useLiveTranscription) console.log("↩️ No live transcript; uploading the recording instead");
     transcript = await transcribeRecordingWithSarvam(finishedRecording.wavBytes);
   } catch (error) {
     console.warn("⚠️", error.message);
@@ -1483,6 +1582,7 @@ async function sendTranscriptToClaudeWithScreenshot(transcript) {
   currentResponseAbortController = responseAbortController;
   const turn = {
     id: ++nextTurnId,
+    startedAt: Date.now(),
     userTranscript: transcript,
     cancelled: false,
     historyEntry: null,
@@ -1500,16 +1600,20 @@ async function sendTranscriptToClaudeWithScreenshot(transcript) {
     const screenCaptures = selectedArea ? selectedArea.images : await captureAllScreensAsJPEG();
     if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
 
+    const streamingSpeaker = createStreamingSpeaker(responseAbortController.signal, turn.id);
     const { responseText, stopReason } = await streamClaudeResponse({
       labeledImages: screenCaptures,
       userPrompt: transcript,
       abortSignal: responseAbortController.signal,
       selectedArea: Boolean(selectedArea),
       annotatedArea: Boolean(selectedArea?.annotatedArea),
+      onTextDelta: (textSoFar) => streamingSpeaker.push(textSoFar),
     });
     if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
 
     if (stopReason === "refusal") {
+      streamingSpeaker.discard();
+      stopAllSpeech();
       setVoiceState("responding");
       await speakWithWindowsVoice("sorry, i can't help with that one.");
       return;
@@ -1556,9 +1660,7 @@ async function sendTranscriptToClaudeWithScreenshot(transcript) {
     }
 
     console.log(`🤖 Saras: ${spokenText}`);
-    if (spokenText.trim()) {
-      await speakResponse(spokenText, responseAbortController.signal, turn.id);
-    }
+    await streamingSpeaker.finish(responseText);
   } catch (error) {
     if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
     console.warn("⚠️ Companion response error:", error.message);
@@ -1581,9 +1683,9 @@ function registerIPCHandlers() {
     latestAudioLevel = level;
   });
 
-  ipcMain.on("recording-complete", (_event, { sessionId, wavBytes, recordedSeconds }) => {
+  ipcMain.on("recording-complete", (_event, { sessionId, wavBytes, recordedSeconds, liveTranscript }) => {
     if (sessionId === pushToTalkSessionCounter && resolvePendingRecording) {
-      resolvePendingRecording({ wavBytes, recordedSeconds });
+      resolvePendingRecording({ wavBytes, recordedSeconds, liveTranscript });
     }
   });
 
@@ -1596,6 +1698,7 @@ function registerIPCHandlers() {
 
   ipcMain.on("tts-started", (_event, { turnId } = {}) => {
     if (!activeTurn || activeTurn.id !== turnId || activeTurn.cancelled) return;
+    console.log(`⏱️ First audio ${Date.now() - activeTurn.startedAt} ms after the question was sent`);
     isTextToSpeechPlaying = true;
     if (voiceState === "processing" || voiceState === "idle") setVoiceState("responding");
   });

@@ -1,8 +1,10 @@
 // Hidden audio engine window.
 //
-// 1. Push-to-talk recording: captures the mic while Ctrl + Alt is held,
-//    converts it to 16 kHz mono PCM16, and on release hands the main process
-//    a WAV file to send to Sarvam speech-to-text.
+// 1. Push-to-talk recording: captures the mic while Ctrl + Alt is held and
+//    converts it to 16 kHz mono PCM16. While recording it streams the audio
+//    to Sarvam real-time speech-to-text (through the Worker), so the
+//    transcript is ready right after release. It also keeps a WAV copy, which
+//    the main process uploads instead if the live transcript doesn't arrive.
 // 2. Sarvam playback: plays a queue of audio chunks (long replies are split
 //    into several text-to-speech requests) back to back.
 
@@ -15,6 +17,12 @@ const maximumRecordedChunks = (maximumRecordingSeconds * recordingSampleRate) / 
 /** The current push-to-talk recording, or null. */
 let activeRecordingSession = null;
 
+// How long to wait after release for Sarvam's final live transcript before
+// falling back to uploading the WAV.
+const liveTranscriptTimeoutMs = 2500;
+// Send about 100 ms of audio per WebSocket message (Sarvam's recommendation).
+const workletChunksPerLiveFrame = 2;
+
 function createRecordingSession(sessionId) {
   return {
     sessionId,
@@ -23,7 +31,135 @@ function createRecordingSession(sessionId) {
     recordedPCM16Chunks: [],
     isFinishRequested: false,
     isCancelled: false,
+    live: null,
   };
+}
+
+// MARK: - Live Transcription (Sarvam real-time speech-to-text via the Worker)
+
+function base64FromPCM16Chunks(pcm16Chunks) {
+  const totalSampleCount = pcm16Chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const bytes = new Uint8Array(totalSampleCount * 2);
+  let byteOffset = 0;
+  for (const chunk of pcm16Chunks) {
+    bytes.set(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength), byteOffset);
+    byteOffset += chunk.byteLength;
+  }
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Opens the live transcription socket. Audio captured before the socket is
+ * open is buffered and sent as soon as it opens.
+ */
+function startLiveTranscription(liveTranscriptionURL) {
+  const live = {
+    socket: null,
+    isOpen: false,
+    hasFailed: false,
+    unsentChunks: [],
+    finalTranscriptParts: [],
+    resolveFinal: null,
+  };
+  try {
+    live.socket = new WebSocket(liveTranscriptionURL);
+  } catch (error) {
+    console.warn("live transcription unavailable:", error.message);
+    live.hasFailed = true;
+    return live;
+  }
+  live.socket.onopen = () => {
+    live.isOpen = true;
+    live.socket.send(JSON.stringify({ event: "speech_start" }));
+    flushLiveAudio(live);
+  };
+  live.socket.onmessage = (messageEvent) => {
+    let message;
+    try {
+      message = JSON.parse(messageEvent.data);
+    } catch {
+      return;
+    }
+    if (message.event === "transcript.final") {
+      if (message.text) live.finalTranscriptParts.push(message.text);
+      live.resolveFinal?.(live.finalTranscriptParts.join(" ").trim());
+    } else if (message.event === "error") {
+      console.warn("live transcription error:", message.code, message.message);
+      if (message.is_fatal) failLiveTranscription(live);
+    }
+  };
+  live.socket.onerror = () => failLiveTranscription(live);
+  live.socket.onclose = () => {
+    live.isOpen = false;
+    // Closed before a final transcript arrived: the WAV upload takes over.
+    live.resolveFinal?.(null);
+  };
+  return live;
+}
+
+function failLiveTranscription(live) {
+  live.hasFailed = true;
+  live.resolveFinal?.(null);
+}
+
+/** Sends buffered audio in ~100 ms frames (everything, when force is true). */
+function flushLiveAudio(live, force = false) {
+  if (!live || !live.isOpen || live.hasFailed) return;
+  while (live.unsentChunks.length >= workletChunksPerLiveFrame ||
+         (force && live.unsentChunks.length > 0)) {
+    const frameChunks = live.unsentChunks.splice(0, workletChunksPerLiveFrame);
+    try {
+      live.socket.send(JSON.stringify({ event: "audio_input", audio: base64FromPCM16Chunks(frameChunks) }));
+    } catch {
+      failLiveTranscription(live);
+      return;
+    }
+  }
+}
+
+/** Ends the utterance and waits for the final transcript (null on failure). */
+function finishLiveTranscription(live) {
+  if (!live || live.hasFailed || !live.socket) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let isSettled = false;
+    let timeoutTimer = null;
+    const settle = (transcript) => {
+      if (isSettled) return;
+      isSettled = true;
+      clearTimeout(timeoutTimer);
+      live.resolveFinal = null;
+      closeLiveTranscription(live);
+      resolve(transcript);
+    };
+    timeoutTimer = setTimeout(() => settle(null), liveTranscriptTimeoutMs);
+    live.resolveFinal = settle;
+    const sendEndOfSpeech = () => {
+      flushLiveAudio(live, true);
+      try {
+        live.socket.send(JSON.stringify({ event: "speech_end" }));
+      } catch {
+        settle(null);
+      }
+    };
+    if (live.isOpen) sendEndOfSpeech();
+    else if (live.socket.readyState === WebSocket.CONNECTING) {
+      live.socket.addEventListener("open", sendEndOfSpeech, { once: true });
+    } else settle(null);
+  });
+}
+
+function closeLiveTranscription(live) {
+  if (!live?.socket) return;
+  try {
+    if (live.socket.readyState === WebSocket.OPEN) live.socket.send(JSON.stringify({ event: "end" }));
+    live.socket.close(1000, "done");
+  } catch {
+    // Already closed.
+  }
 }
 
 // MARK: - Microphone
@@ -51,7 +187,12 @@ async function startMicrophoneCapture(recordingSession) {
       const { pcm16Buffer, level } = messageEvent.data;
       window.saras.send("audio-level", level);
       if (recordingSession.recordedPCM16Chunks.length < maximumRecordedChunks) {
-        recordingSession.recordedPCM16Chunks.push(new Int16Array(pcm16Buffer));
+        const pcm16Chunk = new Int16Array(pcm16Buffer);
+        recordingSession.recordedPCM16Chunks.push(pcm16Chunk);
+        if (recordingSession.live && !recordingSession.live.hasFailed) {
+          recordingSession.live.unsentChunks.push(pcm16Chunk);
+          flushLiveAudio(recordingSession.live);
+        }
       }
     };
     microphoneSourceNode.connect(pcmCaptureNode);
@@ -108,12 +249,14 @@ function encodePCM16ChunksAsWAV(pcm16Chunks) {
 
 // MARK: - Messages From Main
 
-window.saras.on("recording-start", ({ sessionId }) => {
+window.saras.on("recording-start", ({ sessionId, liveTranscriptionURL }) => {
   if (activeRecordingSession) {
     activeRecordingSession.isCancelled = true;
     stopMicrophoneCapture(activeRecordingSession);
+    closeLiveTranscription(activeRecordingSession.live);
   }
   activeRecordingSession = createRecordingSession(sessionId);
+  if (liveTranscriptionURL) activeRecordingSession.live = startLiveTranscription(liveTranscriptionURL);
   startMicrophoneCapture(activeRecordingSession);
 });
 
@@ -123,17 +266,26 @@ window.saras.on("recording-finish", ({ sessionId }) => {
   recordingSession.isFinishRequested = true;
 
   // Keep the mic open a beat longer so the last syllable isn't clipped.
-  setTimeout(() => {
+  setTimeout(async () => {
     stopMicrophoneCapture(recordingSession);
-    if (recordingSession.isCancelled) return;
+    if (recordingSession.isCancelled) {
+      closeLiveTranscription(recordingSession.live);
+      return;
+    }
     const recordedSeconds =
       (recordingSession.recordedPCM16Chunks.length * samplesPerWorkletChunk) / recordingSampleRate;
+    // Accidental taps never reach speech-to-text, so don't wait on them.
+    let liveTranscript = null;
+    if (recordedSeconds < 0.4) closeLiveTranscription(recordingSession.live);
+    else liveTranscript = await finishLiveTranscription(recordingSession.live);
+    if (recordingSession.isCancelled) return;
     window.saras.send("recording-complete", {
       sessionId,
       recordedSeconds,
+      liveTranscript,
       wavBytes: encodePCM16ChunksAsWAV(recordingSession.recordedPCM16Chunks),
     });
-    activeRecordingSession = null;
+    if (activeRecordingSession === recordingSession) activeRecordingSession = null;
   }, 250);
 });
 
@@ -142,6 +294,7 @@ window.saras.on("recording-cancel", ({ sessionId }) => {
   if (recordingSession?.sessionId !== sessionId) return;
   recordingSession.isCancelled = true;
   stopMicrophoneCapture(recordingSession);
+  closeLiveTranscription(recordingSession.live);
   activeRecordingSession = null;
 });
 
