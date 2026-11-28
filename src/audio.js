@@ -157,6 +157,7 @@ let isMoreAudioComing = false;
 let currentAudioElement = null;
 let currentAudioObjectURL = null;
 let hasReportedPlaybackStart = false;
+let currentQueueTurnId = null;
 
 function releaseCurrentAudio() {
   if (currentAudioElement) {
@@ -181,22 +182,51 @@ function playNextQueuedChunk() {
   releaseCurrentAudio();
 
   if (queuedAudioChunks.length === 0) {
-    if (!isMoreAudioComing) window.saras.send("tts-ended");
+    if (!isMoreAudioComing) {
+      window.saras.send("tts-ended", { turnId: currentQueueTurnId });
+      currentQueueTurnId = null;
+    }
     return;
   }
 
-  const { audioBytes, mimeType } = queuedAudioChunks.shift();
+  const { audioBytes, mimeType, captionStart = 0, captionEnd = 0, turnId } = queuedAudioChunks.shift();
   currentAudioObjectURL = URL.createObjectURL(new Blob([audioBytes], { type: mimeType }));
   const audioElement = new Audio(currentAudioObjectURL);
   currentAudioElement = audioElement;
+  let playbackStartedAt = 0;
+  let lastCaptionUpdateAt = 0;
+
+  const reportCaptionProgress = (isComplete = false) => {
+    if (captionEnd <= captionStart) return;
+    const now = Date.now();
+    if (!isComplete && now - lastCaptionUpdateAt < 70) return;
+    lastCaptionUpdateAt = now;
+    const estimatedDuration = Math.max(1000, (captionEnd - captionStart) * 70);
+    const duration = Number.isFinite(audioElement.duration) && audioElement.duration > 0
+      ? audioElement.duration * 1000
+      : estimatedDuration;
+    const elapsed = Number.isFinite(audioElement.currentTime) && audioElement.currentTime > 0
+      ? audioElement.currentTime * 1000
+      : now - playbackStartedAt;
+    const progress = isComplete ? 1 : Math.min(1, elapsed / duration);
+    window.saras.send("tts-caption-progress", {
+      turnId,
+      visibleCharacters: Math.floor(captionStart + (captionEnd - captionStart) * progress),
+    });
+  };
 
   audioElement.onplaying = () => {
+    if (!playbackStartedAt) playbackStartedAt = Date.now();
     if (!hasReportedPlaybackStart) {
       hasReportedPlaybackStart = true;
-      window.saras.send("tts-started");
+      window.saras.send("tts-started", { turnId });
     }
   };
-  audioElement.onended = playNextQueuedChunk;
+  audioElement.ontimeupdate = () => reportCaptionProgress();
+  audioElement.onended = () => {
+    reportCaptionProgress(true);
+    playNextQueuedChunk();
+  };
   audioElement.onerror = playNextQueuedChunk;
   audioElement.play().catch(playNextQueuedChunk);
 }
@@ -205,6 +235,7 @@ window.saras.on("tts-play", (audioChunk) => {
   stopTextToSpeechPlayback();
   hasReportedPlaybackStart = false;
   isMoreAudioComing = true;
+  currentQueueTurnId = audioChunk.turnId;
   queuedAudioChunks.push(audioChunk);
   playNextQueuedChunk();
 });
@@ -217,7 +248,10 @@ window.saras.on("tts-enqueue", (audioChunk) => {
 
 window.saras.on("tts-input-complete", () => {
   isMoreAudioComing = false;
-  if (!currentAudioElement && queuedAudioChunks.length === 0) window.saras.send("tts-ended");
+  if (!currentAudioElement && queuedAudioChunks.length === 0) {
+    window.saras.send("tts-ended", { turnId: currentQueueTurnId });
+    currentQueueTurnId = null;
+  }
 });
 
 window.saras.on("tts-stop", stopTextToSpeechPlayback);

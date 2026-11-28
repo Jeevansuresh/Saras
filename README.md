@@ -14,8 +14,15 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 6. If Claude adds `[POINT:x,y:label]` to its reply, the buddy flies to that spot and shows the label. This works across monitors.
 
 Saras only looks at your screen when you ask a question. It doesn't record or watch in the background.
+Press **Esc** while Saras is thinking or speaking to stop the current reply.
 
-The tray icon has: **Ask by typing…** (works with no mic), a Show Saras toggle, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit.
+The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Tamil and English replies.
+
+To ask about a screen region, choose **Ask about an area…** or press **Ctrl + Alt + Shift + S**, then drag a box on one display and confirm with **Done** or **Enter**. Saras captures that crop at the display's native resolution, adds a downscaled full-screen context image from the same display, and holds both for your next voice or typed question. The selection stays on the display where the drag started; a box crossing a monitor edge is clipped to that display. Click the **Area attached** chip to discard the crop, or press **Esc** or right-click to cancel selection.
+
+### Annotate
+
+In the area overlay, use the toolbar to draw with the pen, highlighter, circle, or arrow, then choose **Done** (or press **Enter**) and ask a question. Saras sends both a clean crop and a marked copy, so it can read what is underneath your marks. Use **Ctrl + Z** to undo, **Clear** to remove all marks, and **Esc** to cancel.
 
 ## Setup
 
@@ -52,6 +59,7 @@ npm start
 | `model` | `claude-opus-5-5` | Can also be `claude-sonnet-5-5`. You can switch it from the tray. |
 | `effort` | `low` | Claude's reasoning effort. Low keeps voice replies fast. |
 | `showSarasAlways` | `true` | If `false`, the buddy only shows up during a conversation. |
+| `showCaptions` | `true` | Enables the live caption bubble. Saved with its position and size in Saras's user data, so `config.json` is left untouched. |
 | `speechToTextModel` | `saaras:v4` | Sarvam speech-to-text model. |
 | `speechToTextMode` | `codemix` | `codemix` keeps English words in English. Other options: `transcribe`, `translit`, `translate`. |
 | `speechToTextLanguageCode` | `ta-IN` | Use `unknown` to auto-detect the language. |
@@ -66,6 +74,7 @@ Electron (Node.js + Chromium) and plain JavaScript, with `uiohook-napi` for the 
 ## Known limits
 
 - **Admin windows:** the global hotkey doesn't work while an app running as administrator has focus. That's a Windows restriction on hooks.
+- **Stop with Esc:** Escape may not be captured while an administrator-level app has focus.
 - **Hiding from screenshots:** keeping Saras's windows out of screenshots needs Windows 10 version 2004 or later.
 - **Recording length:** one push-to-talk question can be up to 29 seconds (Sarvam's limit for instant transcription).
 - **Mixed-DPI monitors:** if you mix monitor scaling (for example 100% and 150%), pointing can drift a little.

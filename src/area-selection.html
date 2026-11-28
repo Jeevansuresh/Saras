@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
+    <title>Select an area</title>
+    <link rel="stylesheet" href="area-selection.css" />
+  </head>
+  <body>
+    <main id="selectionSurface" aria-label="Select or annotate an area" data-tool="select">
+      <div id="selectionRectangle"></div>
+      <div id="selectionHint">drag to select an area · right-click or esc to cancel</div>
+      <canvas id="annotationCanvas"></canvas>
+      <nav id="annotationToolbar" aria-label="Area tools">
+        <button data-tool="select" aria-label="Select area" title="Select area">▱</button>
+        <button data-tool="pen" aria-label="Pen" title="Pen">✎</button>
+        <button data-tool="highlighter" aria-label="Highlighter" title="Highlighter">▰</button>
+        <button data-tool="ellipse" aria-label="Circle" title="Circle">◯</button>
+        <button data-tool="arrow" aria-label="Arrow" title="Arrow">↗</button>
+        <span class="divider"></span>
+        <button data-color="#ff3b30" class="color red" aria-label="Red marks" title="Red" aria-pressed="true"></button>
+        <button data-color="#ffd60a" class="color yellow" aria-label="Yellow marks" title="Yellow"></button>
+        <button data-color="#0a84ff" class="color blue" aria-label="Blue marks" title="Blue"></button>
+        <span class="divider"></span>
+        <button id="undoMark" aria-label="Undo" title="Undo">↶</button>
+        <button id="clearMarks" aria-label="Clear" title="Clear">⌫</button>
+        <button id="finishSelection" class="done">Done</button>
+      </nav>
+    </main>
+    <script src="area-selection.js"></script>
+  </body>
+</html>

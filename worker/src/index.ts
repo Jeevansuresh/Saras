@@ -17,6 +17,7 @@ interface Env {
 
 const sarvamSpeechToTextURL = "https://api.sarvam.ai/speech-to-text";
 const sarvamTextToSpeechURL = "https://api.sarvam.ai/text-to-speech";
+const maximumChatRequestBytes = 30_000_000;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -55,7 +56,35 @@ function jsonResponse(body: unknown, status: number): Response {
 }
 
 async function handleChat(request: Request, env: Env): Promise<Response> {
-  const body = await request.text();
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (contentLength > maximumChatRequestBytes) {
+    return jsonResponse({ error: "chat request is too large" }, 413);
+  }
+
+  const incomingBody = await readChatRequestBody(request, maximumChatRequestBytes);
+  if (incomingBody === null) return jsonResponse({ error: "chat request is too large" }, 413);
+
+  let chatRequest: Record<string, unknown>;
+  try {
+    chatRequest = JSON.parse(incomingBody) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ error: "chat request must be valid JSON" }, 400);
+  }
+
+  const selectedArea = chatRequest.selected_area === true;
+  const annotatedArea = chatRequest.annotated_area === true;
+  delete chatRequest.selected_area;
+  delete chatRequest.annotated_area;
+  const systemPrompt = chatRequest.system;
+  if (annotatedArea && typeof systemPrompt === "string") {
+    chatRequest.system = `${systemPrompt}\n\nThe user annotated the selected screen area. Image 1 is the clean crop. Image 2 is the same crop with marks drawn by the user. Treat those marks as the user's pointers: "this", "here", and "what's wrong with this" refer to what is circled, highlighted, or indicated by an arrow. The marks are user annotations, not part of the app. Do not describe the marks themselves unless asked.`;
+  } else if (selectedArea && typeof systemPrompt === "string") {
+    chatRequest.system = `${systemPrompt}\n\nThe user selected a screen area. Image 1 is the selected crop and is the primary focus. Image 2 is the full selected display for context. If pointing within Image 1, use crop-relative coordinates without a screen suffix. If pointing elsewhere on Image 2, use Image 2 coordinates and append :screen2 to the POINT tag.`;
+  }
+  const body = JSON.stringify(chatRequest);
+  if (new TextEncoder().encode(body).byteLength > maximumChatRequestBytes) {
+    return jsonResponse({ error: "chat request is too large" }, 413);
+  }
 
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -83,6 +112,32 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
       "cache-control": "no-cache",
     },
   });
+}
+
+async function readChatRequestBody(request: Request, maximumBytes: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > maximumBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+
+  const bodyBytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bodyBytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bodyBytes);
 }
 
 /**

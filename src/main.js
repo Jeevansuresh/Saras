@@ -23,6 +23,7 @@ const {
   screen,
   desktopCapturer,
   ipcMain,
+  globalShortcut,
   nativeImage,
   session,
 } = require("electron");
@@ -56,6 +57,7 @@ const defaultConfiguration = {
 };
 
 const configurationFilePath = path.join(__dirname, "..", "config.json");
+const captionSettingsFilePath = path.join(app.getPath("userData"), "captions.json");
 
 function loadConfiguration() {
   try {
@@ -98,6 +100,29 @@ let areOverlaysVisible = false;
 let statusBubbleText = "";
 let statusBubbleClearTimer = null;
 let latestAudioLevel = 0;
+let captionWindow = null;
+let captionSettings = { showCaptions: true, bounds: null };
+let captionSaveTimer = null;
+let captionSpeechTimer = null;
+let captionHideTimer = null;
+let activeCaptionText = "";
+let activeCaptionVisibleCharacters = 0;
+let activeTurn = null;
+let nextTurnId = 0;
+let hasLoggedEscapeShortcutUnavailable = false;
+let areaSelectionWindows = [];
+let areaSelectionActive = false;
+let areaSelectionSessionId = 0;
+let activeAreaSelectionDisplayId = null;
+let nextAreaSelectionSessionId = 0;
+let nextAnnotationComposeId = 0;
+let areaSelectionRestoreOverlays = false;
+let selectedAreaCapturePromise = null;
+let pendingSelectedArea = null;
+let selectedAreaChipWindow = null;
+let lastSelectedAreaChipPositionAt = 0;
+let hasLoggedAreaHotkeyUnavailable = false;
+captionSettings = loadCaptionSettings();
 
 let tray = null;
 let audioEngineWindow = null;
@@ -117,6 +142,170 @@ let buddyAnimationInterval = null;
 function sendToAudioEngine(channel, payload) {
   if (isAppQuitting || !audioEngineWindow || audioEngineWindow.isDestroyed()) return;
   audioEngineWindow.webContents.send(channel, payload);
+}
+
+function loadCaptionSettings() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(captionSettingsFilePath, "utf8"));
+    return {
+      showCaptions: saved.showCaptions !== false,
+      bounds: saved.bounds && typeof saved.bounds === "object" ? saved.bounds : null,
+    };
+  } catch {
+    return { showCaptions: true, bounds: null };
+  }
+}
+
+function saveCaptionSettings() {
+  clearTimeout(captionSaveTimer);
+  captionSaveTimer = setTimeout(() => {
+    persistCaptionSettingsNow();
+  }, 350);
+}
+
+function persistCaptionSettingsNow() {
+  try {
+    fs.mkdirSync(path.dirname(captionSettingsFilePath), { recursive: true });
+    fs.writeFileSync(captionSettingsFilePath, JSON.stringify(captionSettings, null, 2));
+  } catch (error) {
+    console.warn("⚠️ Could not save caption settings:", error.message);
+  }
+}
+
+function sendToCaptionWindow(channel, payload) {
+  if (!isAppQuitting && captionWindow && !captionWindow.isDestroyed()) {
+    captionWindow.webContents.send(channel, payload);
+  }
+}
+
+function createCaptionWindow() {
+  if (!captionSettings.showCaptions || isAppQuitting || (captionWindow && !captionWindow.isDestroyed())) return;
+  const saved = captionSettings.bounds;
+  const display = saved && screen.getAllDisplays().find(({ workArea }) =>
+    saved.x >= workArea.x && saved.y >= workArea.y &&
+    saved.x + saved.width <= workArea.x + workArea.width &&
+    saved.y + saved.height <= workArea.y + workArea.height
+  );
+  const workArea = (display || screen.getPrimaryDisplay()).workArea;
+  const width = Math.max(240, Math.min(760, saved?.width || 360));
+  const height = Math.max(80, Math.min(520, saved?.height || 150));
+  const bounds = display
+    ? { x: saved.x, y: saved.y, width, height }
+    : { x: workArea.x + workArea.width - width - 28, y: workArea.y + workArea.height - height - 40, width, height };
+
+  captionWindow = new BrowserWindow({
+    ...bounds,
+    minWidth: 240,
+    minHeight: 80,
+    maxWidth: 760,
+    maxHeight: 520,
+    frame: false,
+    transparent: true,
+    resizable: true,
+    movable: true,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  captionWindow.setAlwaysOnTop(true, "screen-saver");
+  captionWindow.setContentProtection(true);
+  captionWindow.loadFile(path.join(__dirname, "caption.html"));
+  captionWindow.on("move", () => {
+    captionSettings.bounds = captionWindow.getBounds();
+    saveCaptionSettings();
+  });
+  captionWindow.on("resize", () => {
+    captionSettings.bounds = captionWindow.getBounds();
+    saveCaptionSettings();
+  });
+  captionWindow.on("closed", () => { captionWindow = null; });
+  captionWindow.once("ready-to-show", () => {
+    if (!captionWindow || captionWindow.isDestroyed()) return;
+    if (activeCaptionText && captionSettings.showCaptions) {
+      captionWindow.showInactive();
+      sendToCaptionWindow("caption-show", { text: activeCaptionText, visibleCharacters: activeCaptionVisibleCharacters });
+    }
+  });
+}
+
+function keepCaptionWindowOnScreen() {
+  if (!captionWindow || captionWindow.isDestroyed()) return;
+  const bounds = captionWindow.getBounds();
+  const workArea = screen.getAllDisplays().some(({ workArea }) =>
+    bounds.x >= workArea.x && bounds.y >= workArea.y &&
+    bounds.x + bounds.width <= workArea.x + workArea.width &&
+    bounds.y + bounds.height <= workArea.y + workArea.height
+  );
+  if (workArea) return;
+  const primary = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(bounds.width, primary.width);
+  const height = Math.min(bounds.height, primary.height);
+  captionWindow.setBounds({
+    x: primary.x + Math.max(0, Math.min(primary.width - width, primary.width - width - 28)),
+    y: primary.y + Math.max(0, Math.min(primary.height - height, primary.height - height - 40)),
+    width,
+    height,
+  });
+}
+
+function refreshDisplayWindows() {
+  createOverlayWindows();
+  keepCaptionWindowOnScreen();
+}
+
+function hideCaptionImmediately() {
+  clearTimeout(captionHideTimer);
+  clearInterval(captionSpeechTimer);
+  activeCaptionText = "";
+  activeCaptionVisibleCharacters = 0;
+  sendToCaptionWindow("caption-hide");
+}
+
+function startCaptionSpeech(text, estimatedDurationMs) {
+  hideCaptionImmediately();
+  const displayText = String(text || "").replace(/\[POINT:[^\]]*\]/g, "").trim();
+  if (!displayText || !captionSettings.showCaptions) return;
+  activeCaptionText = displayText;
+  activeCaptionVisibleCharacters = 0;
+  createCaptionWindow();
+  if (captionWindow && !captionWindow.isDestroyed()) {
+    captionWindow.showInactive();
+    sendToCaptionWindow("caption-show", { text: displayText, visibleCharacters: 0 });
+  }
+  clearInterval(captionSpeechTimer);
+  if (estimatedDurationMs) {
+    const duration = Math.max(1000, estimatedDurationMs);
+    const startedAt = Date.now();
+    captionSpeechTimer = setInterval(() => {
+      const progress = Math.min(1, (Date.now() - startedAt) / duration);
+      updateCaptionProgress(Math.ceil(displayText.length * progress));
+      if (progress >= 1) clearInterval(captionSpeechTimer);
+    }, 60);
+  }
+}
+
+function updateCaptionProgress(visibleCharacters) {
+  if (!activeCaptionText) return;
+  activeCaptionVisibleCharacters = Math.max(activeCaptionVisibleCharacters,
+    Math.min(activeCaptionText.length, Math.floor(visibleCharacters || 0)));
+  sendToCaptionWindow("caption-progress", { visibleCharacters: activeCaptionVisibleCharacters });
+}
+
+function finishCaptionSpeech() {
+  clearInterval(captionSpeechTimer);
+  activeCaptionVisibleCharacters = activeCaptionText.length;
+  sendToCaptionWindow("caption-progress", { visibleCharacters: activeCaptionVisibleCharacters });
+  clearTimeout(captionHideTimer);
+  captionHideTimer = setTimeout(hideCaptionImmediately, 2000);
 }
 
 // MARK: - Buddy Animation State (computed here, rendered by overlays)
@@ -230,7 +419,207 @@ function scheduleTransientHideIfNeeded() {
 
 function setVoiceState(newVoiceState) {
   voiceState = newVoiceState;
+  if (voiceState === "idle" && activeTurn && !activeTurn.cancelled) {
+    activeTurn = null;
+    currentResponseAbortController = null;
+  }
+  updateEscapeShortcut();
   refreshTrayMenu();
+}
+
+function isCurrentTurn(turn) {
+  return activeTurn?.id === turn.id && !turn.cancelled;
+}
+
+function updateEscapeShortcut() {
+  const shouldRegister = !isAppQuitting && (areaSelectionActive || (activeTurn &&
+    !activeTurn.cancelled && (voiceState === "processing" || voiceState === "responding")));
+  if (!shouldRegister) {
+    globalShortcut.unregister("Escape");
+    return;
+  }
+  if (!globalShortcut.isRegistered("Escape") && !globalShortcut.register("Escape", handleEscapeShortcut) &&
+      !hasLoggedEscapeShortcutUnavailable) {
+    hasLoggedEscapeShortcutUnavailable = true;
+    console.warn("⚠️ Could not register Stop with Esc; another app may own the Escape shortcut.");
+  }
+}
+
+function handleEscapeShortcut() {
+  if (areaSelectionActive) cancelAreaSelection();
+  else cancelCurrentReply();
+}
+
+function registerAreaSelectionHotkey() {
+  if (!globalShortcut.register("Control+Alt+Shift+S", beginAreaSelection) && !hasLoggedAreaHotkeyUnavailable) {
+    hasLoggedAreaHotkeyUnavailable = true;
+    console.warn("⚠️ Could not register Ctrl+Alt+Shift+S for area selection; another app may own the shortcut.");
+  }
+}
+
+function cancelCurrentReply() {
+  const turn = activeTurn;
+  if (!turn || turn.cancelled || (voiceState !== "processing" && voiceState !== "responding")) return;
+
+  turn.cancelled = true;
+  currentResponseAbortController?.abort();
+  currentResponseAbortController = null;
+  if (turn.historyEntry) {
+    turn.historyEntry.assistantResponse = "";
+  } else {
+    conversationHistory.push({ userTranscript: turn.userTranscript, assistantResponse: "" });
+    if (conversationHistory.length > 10) conversationHistory = conversationHistory.slice(-10);
+  }
+  activeTurn = null;
+  stopAllSpeech();
+  hideCaptionImmediately();
+  activePointingAnimation = null;
+  statusBubbleText = "";
+  setVoiceState("idle");
+  scheduleTransientHideIfNeeded();
+}
+
+function restoreOverlaysAfterAreaSelection() {
+  if (pendingSelectedArea || (areaSelectionRestoreOverlays && (configuration.showSarasAlways || voiceState !== "idle"))) {
+    showOverlays();
+  }
+  areaSelectionRestoreOverlays = false;
+  if (pendingSelectedArea) showSelectedAreaChip();
+}
+
+function closeAreaSelectionWindows() {
+  for (const window of areaSelectionWindows) {
+    if (!window.isDestroyed()) window.destroy();
+  }
+  areaSelectionWindows = [];
+}
+
+function cancelAreaSelection() {
+  if (!areaSelectionActive) return;
+  areaSelectionActive = false;
+  areaSelectionSessionId = 0;
+  activeAreaSelectionDisplayId = null;
+  closeAreaSelectionWindows();
+  globalShortcut.unregister("Return");
+  globalShortcut.unregister("Control+Z");
+  updateEscapeShortcut();
+  restoreOverlaysAfterAreaSelection();
+  refreshTrayMenu();
+}
+
+function beginAreaSelection() {
+  if (isAppQuitting || areaSelectionActive || selectedAreaCapturePromise) return;
+  areaSelectionActive = true;
+  areaSelectionSessionId = ++nextAreaSelectionSessionId;
+  const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  activeAreaSelectionDisplayId = String(cursorDisplay.id);
+  areaSelectionRestoreOverlays = areOverlaysVisible;
+  if (selectedAreaChipWindow && !selectedAreaChipWindow.isDestroyed()) selectedAreaChipWindow.hide();
+  updateEscapeShortcut();
+
+  for (const display of screen.getAllDisplays()) {
+    const selectionWindow = new BrowserWindow({
+      ...display.bounds,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      focusable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      alwaysOnTop: true,
+      show: false,
+      backgroundColor: "#00000000",
+      webPreferences: {
+        preload: path.join(__dirname, "preload.js"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+      },
+    });
+    selectionWindow.displayId = String(display.id);
+    selectionWindow.selectionSessionId = String(areaSelectionSessionId);
+    selectionWindow.setAlwaysOnTop(true, "screen-saver");
+    selectionWindow.setContentProtection(true);
+    selectionWindow.setIgnoreMouseEvents(false);
+    selectionWindow.loadFile(path.join(__dirname, "area-selection.html"), {
+      query: {
+        displayId: String(display.id),
+        selectionId: String(areaSelectionSessionId),
+        active: String(display.id) === activeAreaSelectionDisplayId ? "true" : "false",
+      },
+    });
+    selectionWindow.once("ready-to-show", () => {
+      if (areaSelectionActive && !selectionWindow.isDestroyed()) selectionWindow.showInactive();
+    });
+    areaSelectionWindows.push(selectionWindow);
+  }
+  globalShortcut.register("Return", () => {
+    const activeWindow = areaSelectionWindows.find((window) => !window.isDestroyed() && window.displayId === activeAreaSelectionDisplayId);
+    activeWindow?.webContents.send("selection-confirm", { selectionId: String(areaSelectionSessionId) });
+  });
+  globalShortcut.register("Control+Z", () => {
+    const activeWindow = areaSelectionWindows.find((window) => !window.isDestroyed() && window.displayId === activeAreaSelectionDisplayId);
+    activeWindow?.webContents.send("selection-undo", { selectionId: String(areaSelectionSessionId) });
+  });
+  if (areaSelectionRestoreOverlays) showOverlays();
+  refreshTrayMenu();
+}
+
+function discardSelectedArea() {
+  pendingSelectedArea = null;
+  if (selectedAreaChipWindow && !selectedAreaChipWindow.isDestroyed()) selectedAreaChipWindow.destroy();
+  selectedAreaChipWindow = null;
+}
+
+function showSelectedAreaChip() {
+  if (!pendingSelectedArea || isAppQuitting) return;
+  if (selectedAreaChipWindow && !selectedAreaChipWindow.isDestroyed()) {
+    selectedAreaChipWindow.showInactive();
+    return;
+  }
+  selectedAreaChipWindow = new BrowserWindow({
+    width: 164,
+    height: 48,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: "#00000000",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  selectedAreaChipWindow.setAlwaysOnTop(true, "screen-saver");
+  selectedAreaChipWindow.setContentProtection(true);
+  selectedAreaChipWindow.loadFile(path.join(__dirname, "selected-area-chip.html"));
+  selectedAreaChipWindow.on("closed", () => { selectedAreaChipWindow = null; });
+  selectedAreaChipWindow.once("ready-to-show", () => {
+    if (selectedAreaChipWindow && !selectedAreaChipWindow.isDestroyed() && pendingSelectedArea) {
+      updateSelectedAreaChipPosition();
+      selectedAreaChipWindow.showInactive();
+    }
+  });
+}
+
+function updateSelectedAreaChipPosition() {
+  if (!pendingSelectedArea || !selectedAreaChipWindow || selectedAreaChipWindow.isDestroyed() || !buddyPosition) return;
+  if (Date.now() - lastSelectedAreaChipPositionAt < 40) return;
+  lastSelectedAreaChipPositionAt = Date.now();
+  const display = screen.getDisplayNearestPoint(buddyPosition);
+  const area = display.workArea;
+  const { width, height } = selectedAreaChipWindow.getBounds();
+  const x = Math.max(area.x, Math.min(area.x + area.width - width, Math.round(buddyPosition.x + 26)));
+  const y = Math.max(area.y, Math.min(area.y + area.height - height, Math.round(buddyPosition.y + 24)));
+  const bounds = selectedAreaChipWindow.getBounds();
+  if (bounds.x !== x || bounds.y !== y) selectedAreaChipWindow.setPosition(x, y, false);
 }
 
 function showStatusBubble(text, durationMs = 6000) {
@@ -317,6 +706,7 @@ function stepBuddyAnimation() {
     : 0;
   buddyHeadingRadians += (targetHeadingRadians - buddyHeadingRadians) * 0.25;
 
+  updateSelectedAreaChipPosition();
   if (!areOverlaysVisible) return;
 
   const frame = {
@@ -366,12 +756,12 @@ async function transcribeRecordingWithSarvam(wavBytes) {
  * pass-through proxy at /chat (not /v1/messages) that holds the API key, so
  * the app builds the Messages API body itself, exactly like the Mac client.
  */
-async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal }) {
+async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, selectedArea = false, annotatedArea = false }) {
   const currentUserContentBlocks = [];
   for (const labeledImage of labeledImages) {
     currentUserContentBlocks.push({
       type: "image",
-      source: { type: "base64", media_type: "image/jpeg", data: labeledImage.base64JPEG },
+      source: { type: "base64", media_type: labeledImage.mediaType || "image/jpeg", data: labeledImage.base64Image || labeledImage.base64JPEG },
     });
     currentUserContentBlocks.push({ type: "text", text: labeledImage.label });
   }
@@ -393,11 +783,15 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal }) 
     output_config: { effort: configuration.effort },
     messages,
   };
+  if (selectedArea) requestBody.selected_area = true;
+  if (annotatedArea) requestBody.annotated_area = true;
+
+  const requestJSON = JSON.stringify(requestBody);
 
   const response = await fetch(`${configuration.workerBaseURL}/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(requestBody),
+    body: requestJSON,
     signal: abortSignal,
   });
 
@@ -469,7 +863,9 @@ function splitTextForTextToSpeech(text) {
 }
 
 /** Returns decoded MP3 audio chunks for one piece of text. */
-async function fetchSarvamSpeechAudio(text, languageCode) {
+async function fetchSarvamSpeechAudio(text, languageCode, abortSignal) {
+  const timeoutSignal = AbortSignal.timeout(30000);
+  const requestSignal = abortSignal ? AbortSignal.any([abortSignal, timeoutSignal]) : timeoutSignal;
   const response = await fetch(`${configuration.workerBaseURL}/tts`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -482,7 +878,7 @@ async function fetchSarvamSpeechAudio(text, languageCode) {
       output_audio_codec: "mp3",
       enable_preprocessing: true,
     }),
-    signal: AbortSignal.timeout(30000),
+    signal: requestSignal,
   });
   const responseText = await response.text();
   if (!response.ok) {
@@ -536,17 +932,313 @@ async function captureAllScreensAsJPEG() {
     }
 
     capturedScreens.push({
-      base64JPEG: matchingSource.thumbnail.toJPEG(80).toString("base64"),
+      base64Image: matchingSource.thumbnail.toJPEG(80).toString("base64"),
+      mediaType: "image/jpeg",
       label: `${screenLabel} (image dimensions: ${screenshotSize.width}x${screenshotSize.height} pixels)`,
       isCursorScreen,
       displayBounds: display.bounds,
       screenshotWidthInPixels: screenshotSize.width,
       screenshotHeightInPixels: screenshotSize.height,
+      pointMapping: {
+        imageWidth: screenshotSize.width,
+        imageHeight: screenshotSize.height,
+        sourceWidth: screenshotSize.width,
+        sourceHeight: screenshotSize.height,
+        originX: 0,
+        originY: 0,
+        pixelPerDipX: screenshotSize.width / display.bounds.width,
+        pixelPerDipY: screenshotSize.height / display.bounds.height,
+      },
     });
   });
 
   if (capturedScreens.length === 0) throw new Error("Failed to capture any screen");
   return capturedScreens;
+}
+
+function getNativeImagePixels(image) {
+  const png = image.toPNG();
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  const bitmap = image.toBitmap();
+  if (width > 0 && height > 0 && bitmap.length === width * height * 4) {
+    return { bitmap, width, height };
+  }
+  throw new Error("Could not read screen pixels at the display's native size");
+}
+
+function resizeImageToLongEdge(image, maximumLongEdge) {
+  const size = image.getSize();
+  const longEdge = Math.max(size.width, size.height);
+  if (longEdge <= maximumLongEdge) return image;
+  const ratio = maximumLongEdge / longEdge;
+  return image.resize({
+    width: Math.max(1, Math.round(size.width * ratio)),
+    height: Math.max(1, Math.round(size.height * ratio)),
+    quality: "best",
+  });
+}
+
+async function captureDisplayPixels(display) {
+  const physicalDisplayWidth = Math.max(1, Math.round(display.bounds.width * display.scaleFactor));
+  const physicalDisplayHeight = Math.max(1, Math.round(display.bounds.height * display.scaleFactor));
+  const sources = await desktopCapturer.getSources({
+    types: ["screen"],
+    thumbnailSize: { width: physicalDisplayWidth, height: physicalDisplayHeight },
+  });
+  const source = sources.find((item) => item.display_id === String(display.id));
+  if (!source || source.thumbnail.isEmpty()) throw new Error("The selected display could not be captured");
+  const pixels = getNativeImagePixels(source.thumbnail);
+  return {
+    image: nativeImage.createFromBitmap(pixels.bitmap, { width: pixels.width, height: pixels.height }),
+    width: pixels.width,
+    height: pixels.height,
+    pixelPerDipX: pixels.width / display.bounds.width,
+    pixelPerDipY: pixels.height / display.bounds.height,
+  };
+}
+
+function getPhysicalCropRect(rect, sourceWidth, sourceHeight, pixelPerDipX, pixelPerDipY) {
+  const pixelRect = {
+    x: Math.max(0, Math.min(sourceWidth, Math.floor(rect.x * pixelPerDipX))),
+    y: Math.max(0, Math.min(sourceHeight, Math.floor(rect.y * pixelPerDipY))),
+    width: 0,
+    height: 0,
+  };
+  pixelRect.width = Math.max(0, Math.min(sourceWidth - pixelRect.x, Math.ceil((rect.x + rect.width) * pixelPerDipX) - pixelRect.x));
+  pixelRect.height = Math.max(0, Math.min(sourceHeight - pixelRect.y, Math.ceil((rect.y + rect.height) * pixelPerDipY) - pixelRect.y));
+  return pixelRect;
+}
+
+function imageForCrop(image, display, pixelRect, sourceWidth, sourceHeight, pixelPerDipX, pixelPerDipY, label) {
+  const cropped = resizeImageToLongEdge(image.crop(pixelRect), 1568);
+  let imageBytes = cropped.toPNG();
+  let mediaType = "image/png";
+  if (imageBytes.length > 5 * 1024 * 1024) {
+    imageBytes = cropped.toJPEG(90);
+    mediaType = "image/jpeg";
+  }
+  const size = cropped.getSize();
+  return {
+    base64Image: imageBytes.toString("base64"),
+    mediaType,
+    label,
+    displayBounds: display.bounds,
+    screenshotWidthInPixels: size.width,
+    screenshotHeightInPixels: size.height,
+    pointMapping: {
+      imageWidth: size.width,
+      imageHeight: size.height,
+      sourceWidth: pixelRect.width,
+      sourceHeight: pixelRect.height,
+      originX: pixelRect.x,
+      originY: pixelRect.y,
+      pixelPerDipX,
+      pixelPerDipY,
+    },
+  };
+}
+
+function getAnnotationBounds(marks, pixelPerDipX, pixelPerDipY, displayBounds) {
+  const points = [];
+  for (const mark of marks) {
+    if (Array.isArray(mark.points)) points.push(...mark.points);
+    if (mark.start) points.push(mark.start);
+    if (mark.end) points.push(mark.end);
+  }
+  if (!points.length) return null;
+  const paddingX = 40 / pixelPerDipX;
+  const paddingY = 40 / pixelPerDipY;
+  const left = Math.min(...points.map((point) => point.x)) - paddingX;
+  const top = Math.min(...points.map((point) => point.y)) - paddingY;
+  const right = Math.max(...points.map((point) => point.x)) + paddingX;
+  const bottom = Math.max(...points.map((point) => point.y)) + paddingY;
+  const x = Math.max(0, left);
+  const y = Math.max(0, top);
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(displayBounds.width, right) - x),
+    height: Math.max(0, Math.min(displayBounds.height, bottom) - y),
+  };
+}
+
+function composeAnnotations(selectionWindow, capture, display, marks) {
+  const composeId = ++nextAnnotationComposeId;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      ipcMain.removeListener("annotations-composed", onComposed);
+      reject(new Error("Timed out while composing screen annotations"));
+    }, 20000);
+    const onComposed = (event, result = {}) => {
+      if (event.sender !== selectionWindow.webContents || result.composeId !== composeId) return;
+      clearTimeout(timeout);
+      ipcMain.removeListener("annotations-composed", onComposed);
+      try {
+        resolve(nativeImage.createFromBuffer(Buffer.from(result.imageBase64, "base64")));
+      } catch (error) {
+        reject(error);
+      }
+    };
+    ipcMain.on("annotations-composed", onComposed);
+    selectionWindow.webContents.send("compose-annotations", {
+      composeId,
+      imageBase64: capture.image.toPNG().toString("base64"),
+      imageWidth: capture.width,
+      imageHeight: capture.height,
+      pixelPerDipX: capture.pixelPerDipX,
+      pixelPerDipY: capture.pixelPerDipY,
+      annotations: marks,
+    });
+  });
+}
+
+async function captureSelectedArea(display, rect, marks = [], selectionWindow = null) {
+  const capture = await captureDisplayPixels(display);
+  const { image, width: sourceWidth, height: sourceHeight, pixelPerDipX, pixelPerDipY } = capture;
+  if (marks.length && selectionWindow) {
+    const annotatedImage = await composeAnnotations(selectionWindow, capture, display, marks);
+    const cropRect = rect || getAnnotationBounds(marks, pixelPerDipX, pixelPerDipY, display.bounds);
+    if (!cropRect) return null;
+    const pixelRect = getPhysicalCropRect(cropRect, sourceWidth, sourceHeight, pixelPerDipX, pixelPerDipY);
+    if (pixelRect.width < 24 || pixelRect.height < 24) return null;
+    return [
+      imageForCrop(image, display, pixelRect, sourceWidth, sourceHeight, pixelPerDipX, pixelPerDipY,
+        "Image 1: clean crop of the area the user selected."),
+      imageForCrop(annotatedImage, display, pixelRect, sourceWidth, sourceHeight, pixelPerDipX, pixelPerDipY,
+        "Image 2: the same crop with the user's own colored marks. The marks point to what the user means by this, here, or what's wrong with this."),
+    ];
+  }
+
+  if (!rect) return null;
+  const pixelRect = getPhysicalCropRect(rect, sourceWidth, sourceHeight, pixelPerDipX, pixelPerDipY);
+  if (pixelRect.width < 24 || pixelRect.height < 24) return null;
+
+  // Work from raw pixels so crop coordinates stay physical across mixed-DPI displays.
+  const cropImage = resizeImageToLongEdge(
+    image.crop(pixelRect),
+    1568
+  );
+  let cropBytes = cropImage.toPNG();
+  let cropMediaType = "image/png";
+  if (cropBytes.length > 5 * 1024 * 1024) {
+    cropBytes = cropImage.toJPEG(90);
+    cropMediaType = "image/jpeg";
+  }
+  const cropSize = cropImage.getSize();
+
+  const contextImage = resizeImageToLongEdge(image, 1280);
+  const contextBytes = contextImage.toJPEG(80);
+  const contextSize = contextImage.getSize();
+  const contextSelectionRect = {
+    x: Math.round(pixelRect.x * contextSize.width / sourceWidth),
+    y: Math.round(pixelRect.y * contextSize.height / sourceHeight),
+    width: Math.round(pixelRect.width * contextSize.width / sourceWidth),
+    height: Math.round(pixelRect.height * contextSize.height / sourceHeight),
+  };
+
+  return [
+    {
+      base64Image: cropBytes.toString("base64"),
+      mediaType: cropMediaType,
+      label: "Image 1: the area the user selected.",
+      displayBounds: display.bounds,
+      screenshotWidthInPixels: cropSize.width,
+      screenshotHeightInPixels: cropSize.height,
+      pointMapping: {
+        imageWidth: cropSize.width,
+        imageHeight: cropSize.height,
+        sourceWidth: pixelRect.width,
+        sourceHeight: pixelRect.height,
+        originX: pixelRect.x,
+        originY: pixelRect.y,
+        pixelPerDipX,
+        pixelPerDipY,
+      },
+    },
+    {
+      base64Image: contextBytes.toString("base64"),
+      mediaType: "image/jpeg",
+      label: `Image 2: full screen for context, selected area was at ${contextSelectionRect.x},${contextSelectionRect.y},${contextSelectionRect.width},${contextSelectionRect.height}.`,
+      displayBounds: display.bounds,
+      screenshotWidthInPixels: contextSize.width,
+      screenshotHeightInPixels: contextSize.height,
+      pointMapping: {
+        imageWidth: contextSize.width,
+        imageHeight: contextSize.height,
+        sourceWidth,
+        sourceHeight,
+        originX: 0,
+        originY: 0,
+        pixelPerDipX,
+        pixelPerDipY,
+      },
+    },
+  ];
+}
+
+function handleAreaSelectionComplete(selection, sender) {
+  if (!areaSelectionActive || selection.selectionId !== String(areaSelectionSessionId)) return;
+  const display = screen.getAllDisplays().find((item) => String(item.id) === selection.displayId);
+  const requestedRect = selection.rect;
+  const hasRect = requestedRect && [requestedRect.x, requestedRect.y, requestedRect.width, requestedRect.height].every(Number.isFinite);
+  const marks = Array.isArray(selection.marks) ? selection.marks : [];
+  if (!display || (!hasRect && !marks.length)) {
+    cancelAreaSelection();
+    return;
+  }
+
+  let rect = null;
+  if (hasRect && requestedRect.width > 0 && requestedRect.height > 0) {
+    rect = {
+      x: Math.max(0, Math.min(display.bounds.width, requestedRect.x)),
+      y: Math.max(0, Math.min(display.bounds.height, requestedRect.y)),
+      width: 0,
+      height: 0,
+    };
+    rect.width = Math.max(0, Math.min(display.bounds.width - rect.x, requestedRect.x + requestedRect.width - rect.x));
+    rect.height = Math.max(0, Math.min(display.bounds.height - rect.y, requestedRect.y + requestedRect.height - rect.y));
+    if (rect.width * display.scaleFactor < 24 || rect.height * display.scaleFactor < 24) {
+      cancelAreaSelection();
+      return;
+    }
+  }
+  const selectionWindow = BrowserWindow.fromWebContents(sender);
+  if (!selectionWindow || !areaSelectionWindows.includes(selectionWindow)) {
+    cancelAreaSelection();
+    return;
+  }
+
+  areaSelectionActive = false;
+  areaSelectionSessionId = 0;
+  activeAreaSelectionDisplayId = null;
+  for (const window of areaSelectionWindows) {
+    if (window === selectionWindow && marks.length) window.hide();
+    else if (!window.isDestroyed()) window.destroy();
+  }
+  areaSelectionWindows = marks.length ? [selectionWindow] : [];
+  updateEscapeShortcut();
+  globalShortcut.unregister("Return");
+  globalShortcut.unregister("Control+Z");
+  const capturePromise = captureSelectedArea(display, rect, marks, marks.length ? selectionWindow : null)
+    .then((images) => {
+      if (!images || isAppQuitting) return;
+      pendingSelectedArea = { images, annotatedArea: marks.length > 0 };
+      showSelectedAreaChip();
+    })
+    .catch((error) => {
+      console.warn("⚠️ Could not capture selected area:", error.message);
+    })
+    .finally(() => {
+      if (selectedAreaCapturePromise === capturePromise) selectedAreaCapturePromise = null;
+      if (!isAppQuitting) {
+        closeAreaSelectionWindows();
+        restoreOverlaysAfterAreaSelection();
+        refreshTrayMenu();
+      }
+    });
+  selectedAreaCapturePromise = capturePromise;
+  refreshTrayMenu();
 }
 
 // MARK: - Speech Output
@@ -567,9 +1259,11 @@ function stopAllSpeech() {
  * Sarvam text-to-speech isn't configured or fails. The text is passed through an
  * environment variable so nothing in it is ever parsed as PowerShell.
  */
-function speakWithWindowsVoice(text) {
+function speakWithWindowsVoice(text, captionText = text) {
   return new Promise((resolve) => {
     isTextToSpeechPlaying = true;
+    const speechTurn = activeTurn;
+    startCaptionSpeech(captionText, Math.max(1200, String(captionText || "").length * 70));
     windowsSpeechProcess = spawn(
       "powershell.exe",
       [
@@ -581,14 +1275,25 @@ function speakWithWindowsVoice(text) {
       { env: { ...process.env, SARAS_SPEECH_TEXT: text }, windowsHide: true }
     );
     const speechProcess = windowsSpeechProcess;
-    speechProcess.on("exit", () => {
+    const finishSpeech = () => {
       if (windowsSpeechProcess === speechProcess) {
         windowsSpeechProcess = null;
         isTextToSpeechPlaying = false;
+        finishCaptionSpeech();
+        if (speechTurn && activeTurn === speechTurn) {
+          setVoiceState("idle");
+          scheduleTransientHideIfNeeded();
+        }
       }
+    };
+    speechProcess.once("exit", () => {
+      finishSpeech();
       resolve();
     });
-    speechProcess.on("error", () => resolve());
+    speechProcess.once("error", () => {
+      finishSpeech();
+      resolve();
+    });
   });
 }
 
@@ -598,32 +1303,42 @@ function speakWithWindowsVoice(text) {
  * fetched and queued behind it. Falls back to the Windows voice if Sarvam
  * fails before any audio played.
  */
-async function speakResponse(text, responseAbortSignal) {
+async function speakResponse(text, responseAbortSignal, turnId) {
   const languageCode = tamilScriptPattern.test(text) ? "ta-IN" : "en-IN";
   const textChunks = splitTextForTextToSpeech(text);
   let hasStartedPlayback = false;
 
   try {
+    let captionSearchFrom = 0;
     for (const textChunk of textChunks) {
-      const audioChunks = await fetchSarvamSpeechAudio(textChunk, languageCode);
+      const audioChunks = await fetchSarvamSpeechAudio(textChunk, languageCode, responseAbortSignal);
       if (responseAbortSignal.aborted) return;
-      for (const audioBytes of audioChunks) {
+      if (!hasStartedPlayback) startCaptionSpeech(text);
+      const textChunkStart = Math.max(captionSearchFrom, text.indexOf(textChunk, captionSearchFrom));
+      const textChunkEnd = textChunkStart + textChunk.length;
+      captionSearchFrom = textChunkEnd;
+      for (let audioIndex = 0; audioIndex < audioChunks.length; audioIndex += 1) {
+        const audioBytes = audioChunks[audioIndex];
+        const captionStart = textChunkStart + Math.floor((textChunk.length * audioIndex) / audioChunks.length);
+        const captionEnd = textChunkStart + Math.floor((textChunk.length * (audioIndex + 1)) / audioChunks.length);
         isTextToSpeechPlaying = true;
-        sendToAudioEngine(hasStartedPlayback ? "tts-enqueue" : "tts-play", { audioBytes, mimeType: "audio/mpeg" });
+        sendToAudioEngine(hasStartedPlayback ? "tts-enqueue" : "tts-play", {
+          audioBytes, mimeType: "audio/mpeg", captionStart, captionEnd, turnId,
+        });
         hasStartedPlayback = true;
       }
     }
     // voiceState flips to "responding" when the audio window reports playback.
   } catch (error) {
-    console.warn("⚠️ Sarvam text-to-speech error:", error.message);
     if (responseAbortSignal.aborted) return;
+    console.warn("⚠️ Sarvam text-to-speech error:", error.message);
     if (!hasStartedPlayback) {
       setVoiceState("responding");
-      await speakWithWindowsVoice(text);
+      await speakWithWindowsVoice(text, text);
       return;
     }
   } finally {
-    if (hasStartedPlayback && !responseAbortSignal.aborted) sendToAudioEngine("tts-input-complete");
+    if (hasStartedPlayback && !responseAbortSignal.aborted) sendToAudioEngine("tts-input-complete", { turnId });
   }
 }
 
@@ -633,9 +1348,14 @@ function handlePushToTalkPressed() {
   pushToTalkSessionCounter += 1;
   const sessionId = pushToTalkSessionCounter;
 
-  currentResponseAbortController?.abort();
-  currentResponseAbortController = null;
+  if (areaSelectionActive) cancelAreaSelection();
+  if (activeTurn) cancelCurrentReply();
+  else {
+    currentResponseAbortController?.abort();
+    currentResponseAbortController = null;
+  }
   stopAllSpeech();
+  hideCaptionImmediately();
   activePointingAnimation = null;
   statusBubbleText = "";
 
@@ -705,16 +1425,25 @@ function handlePushToTalkCancelled() {
 function startGlobalPushToTalkHook() {
   let isControlHeld = false;
   let isAltHeld = false;
+  let isShiftHeld = false;
   let isShortcutActive = false;
 
   const isControlKey = (keycode) => keycode === UiohookKey.Ctrl || keycode === UiohookKey.CtrlRight;
   const isAltKey = (keycode) => keycode === UiohookKey.Alt || keycode === UiohookKey.AltRight;
+  const isShiftKey = (keycode) => keycode === UiohookKey.Shift || keycode === UiohookKey.ShiftRight;
 
   uIOhook.on("keydown", (event) => {
     if (isControlKey(event.keycode)) {
       isControlHeld = true;
     } else if (isAltKey(event.keycode)) {
       isAltHeld = true;
+    } else if (isShiftKey(event.keycode)) {
+      isShiftHeld = true;
+      if (isShortcutActive) {
+        isShortcutActive = false;
+        handlePushToTalkCancelled();
+      }
+      return;
     } else {
       if (isShortcutActive) {
         isShortcutActive = false;
@@ -722,7 +1451,7 @@ function startGlobalPushToTalkHook() {
       }
       return;
     }
-    if (isControlHeld && isAltHeld && !isShortcutActive) {
+    if (isControlHeld && isAltHeld && !isShiftHeld && !isShortcutActive) {
       isShortcutActive = true;
       handlePushToTalkPressed();
     }
@@ -731,6 +1460,7 @@ function startGlobalPushToTalkHook() {
   uIOhook.on("keyup", (event) => {
     if (isControlKey(event.keycode)) isControlHeld = false;
     else if (isAltKey(event.keycode)) isAltHeld = false;
+    else if (isShiftKey(event.keycode)) isShiftHeld = false;
     else return;
 
     if (isShortcutActive) {
@@ -745,24 +1475,39 @@ function startGlobalPushToTalkHook() {
 // MARK: - AI Response Pipeline
 
 async function sendTranscriptToClaudeWithScreenshot(transcript) {
-  currentResponseAbortController?.abort();
+  if (activeTurn) cancelCurrentReply();
+  else currentResponseAbortController?.abort();
   stopAllSpeech();
+  hideCaptionImmediately();
   const responseAbortController = new AbortController();
   currentResponseAbortController = responseAbortController;
+  const turn = {
+    id: ++nextTurnId,
+    userTranscript: transcript,
+    cancelled: false,
+    historyEntry: null,
+  };
+  activeTurn = turn;
 
   showOverlays();
   setVoiceState("processing");
 
   try {
-    const screenCaptures = await captureAllScreensAsJPEG();
-    if (responseAbortController.signal.aborted) return;
+    if (selectedAreaCapturePromise) await selectedAreaCapturePromise;
+    if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
+    const selectedArea = pendingSelectedArea;
+    if (selectedArea) discardSelectedArea();
+    const screenCaptures = selectedArea ? selectedArea.images : await captureAllScreensAsJPEG();
+    if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
 
     const { responseText, stopReason } = await streamClaudeResponse({
       labeledImages: screenCaptures,
       userPrompt: transcript,
       abortSignal: responseAbortController.signal,
+      selectedArea: Boolean(selectedArea),
+      annotatedArea: Boolean(selectedArea?.annotatedArea),
     });
-    if (responseAbortController.signal.aborted) return;
+    if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
 
     if (stopReason === "refusal") {
       setVoiceState("responding");
@@ -774,10 +1519,13 @@ async function sendTranscriptToClaudeWithScreenshot(transcript) {
     const spokenText = parseResult.spokenText;
 
     // Pick the capture Claude referenced (screenN), else the cursor screen.
-    const targetScreenCapture =
-      parseResult.screenNumber && parseResult.screenNumber >= 1 && parseResult.screenNumber <= screenCaptures.length
+    const targetScreenCapture = selectedArea
+      ? (parseResult.screenNumber && parseResult.screenNumber >= 1 && parseResult.screenNumber <= screenCaptures.length
         ? screenCaptures[parseResult.screenNumber - 1]
-        : screenCaptures.find((capture) => capture.isCursorScreen);
+        : screenCaptures[0])
+      : (parseResult.screenNumber && parseResult.screenNumber >= 1 && parseResult.screenNumber <= screenCaptures.length
+        ? screenCaptures[parseResult.screenNumber - 1]
+        : screenCaptures.find((capture) => capture.isCursorScreen));
 
     if (parseResult.coordinate && targetScreenCapture) {
       // Claude's coordinates are screenshot pixels (top-left origin). Scale to
@@ -787,31 +1535,38 @@ async function sendTranscriptToClaudeWithScreenshot(transcript) {
       const displayBounds = targetScreenCapture.displayBounds;
       const clampedX = Math.max(0, Math.min(parseResult.coordinate.x, screenshotWidth));
       const clampedY = Math.max(0, Math.min(parseResult.coordinate.y, screenshotHeight));
-      const globalTargetPoint = {
-        x: displayBounds.x + clampedX * (displayBounds.width / screenshotWidth),
-        y: displayBounds.y + clampedY * (displayBounds.height / screenshotHeight),
-      };
+      const pointMapping = targetScreenCapture.pointMapping;
+      const globalTargetPoint = pointMapping
+        ? {
+            x: displayBounds.x + (pointMapping.originX + clampedX * (pointMapping.sourceWidth / pointMapping.imageWidth)) / pointMapping.pixelPerDipX,
+            y: displayBounds.y + (pointMapping.originY + clampedY * (pointMapping.sourceHeight / pointMapping.imageHeight)) / pointMapping.pixelPerDipY,
+          }
+        : {
+            x: displayBounds.x + clampedX * (displayBounds.width / screenshotWidth),
+            y: displayBounds.y + clampedY * (displayBounds.height / screenshotHeight),
+          };
       startPointingAnimation(globalTargetPoint, parseResult.elementLabel);
       console.log(`🎯 Pointing at "${parseResult.elementLabel || "element"}"`, globalTargetPoint);
     }
 
-    conversationHistory.push({ userTranscript: transcript, assistantResponse: spokenText });
+    turn.historyEntry = { userTranscript: transcript, assistantResponse: spokenText };
+    conversationHistory.push(turn.historyEntry);
     if (conversationHistory.length > 10) {
       conversationHistory = conversationHistory.slice(-10);
     }
 
     console.log(`🤖 Saras: ${spokenText}`);
     if (spokenText.trim()) {
-      await speakResponse(spokenText, responseAbortController.signal);
+      await speakResponse(spokenText, responseAbortController.signal, turn.id);
     }
   } catch (error) {
-    if (responseAbortController.signal.aborted) return;
+    if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
     console.warn("⚠️ Companion response error:", error.message);
     showStatusBubble(`couldn't reach claude: ${error.message.slice(0, 140)}`);
     setVoiceState("responding");
     await speakWithWindowsVoice("something went wrong reaching claude. check that the worker is running.");
   } finally {
-    if (currentResponseAbortController === responseAbortController) {
+    if (isCurrentTurn(turn) && currentResponseAbortController === responseAbortController) {
       // If Sarvam audio is still playing, the audio window flips us to idle when it ends.
       if (!isTextToSpeechPlaying) setVoiceState("idle");
       scheduleTransientHideIfNeeded();
@@ -839,19 +1594,27 @@ function registerIPCHandlers() {
     }
   });
 
-  ipcMain.on("tts-started", () => {
+  ipcMain.on("tts-started", (_event, { turnId } = {}) => {
+    if (!activeTurn || activeTurn.id !== turnId || activeTurn.cancelled) return;
     isTextToSpeechPlaying = true;
     if (voiceState === "processing" || voiceState === "idle") setVoiceState("responding");
   });
 
-  ipcMain.on("tts-ended", () => {
+  ipcMain.on("tts-ended", (_event, { turnId } = {}) => {
+    if (!activeTurn || activeTurn.id !== turnId || activeTurn.cancelled) return;
     isTextToSpeechPlaying = false;
+    finishCaptionSpeech();
     // "processing" covers playback that failed before it ever started.
     if (voiceState === "responding" || voiceState === "processing") setVoiceState("idle");
     scheduleTransientHideIfNeeded();
   });
 
+  ipcMain.on("tts-caption-progress", (_event, { turnId, visibleCharacters } = {}) => {
+    if (activeTurn?.id === turnId && !activeTurn.cancelled) updateCaptionProgress(visibleCharacters);
+  });
+
   ipcMain.on("ask-typed-question", (_event, question) => {
+    if (areaSelectionActive) cancelAreaSelection();
     askByTypingWindow?.hide();
     const trimmedQuestion = String(question || "").trim();
     if (!trimmedQuestion) return;
@@ -860,6 +1623,20 @@ function registerIPCHandlers() {
   });
 
   ipcMain.on("ask-window-close", () => askByTypingWindow?.hide());
+
+  ipcMain.on("selection-complete", (event, selection) => handleAreaSelectionComplete(selection || {}, event.sender));
+  ipcMain.on("selection-active", (event, { displayId, selectionId } = {}) => {
+    if (!areaSelectionActive || selectionId !== String(areaSelectionSessionId) ||
+        !areaSelectionWindows.some((window) => !window.isDestroyed() && window.webContents === event.sender)) return;
+    activeAreaSelectionDisplayId = displayId;
+    for (const window of areaSelectionWindows) {
+      if (!window.isDestroyed()) window.webContents.send("selection-set-active", { displayId, selectionId });
+    }
+  });
+  ipcMain.on("selection-cancel", (_event, { selectionId } = {}) => {
+    if (areaSelectionActive && selectionId === String(areaSelectionSessionId)) cancelAreaSelection();
+  });
+  ipcMain.on("discard-selected-area", discardSelectedArea);
 }
 
 // MARK: - Windows: audio engine + ask-by-typing
@@ -948,6 +1725,11 @@ function refreshTrayMenu() {
       { type: "separator" },
       { label: "Ask by typing…", click: openAskByTypingWindow },
       {
+        label: "Ask about an area…",
+        enabled: !areaSelectionActive && !selectedAreaCapturePromise,
+        click: beginAreaSelection,
+      },
+      {
         label: "Show Saras all the time",
         type: "checkbox",
         checked: configuration.showSarasAlways,
@@ -956,6 +1738,22 @@ function refreshTrayMenu() {
           saveConfiguration();
           if (configuration.showSarasAlways) showOverlays();
           else if (voiceState === "idle") hideOverlays();
+        },
+      },
+      {
+        label: "Show captions",
+        type: "checkbox",
+        checked: captionSettings.showCaptions,
+        click: (menuItem) => {
+          captionSettings.showCaptions = menuItem.checked;
+          saveCaptionSettings();
+          if (menuItem.checked) createCaptionWindow();
+          else {
+            hideCaptionImmediately();
+            captionWindow?.destroy();
+            captionWindow = null;
+          }
+          refreshTrayMenu();
         },
       },
       {
@@ -975,6 +1773,7 @@ function refreshTrayMenu() {
         label: "Clear conversation",
         click: () => {
           conversationHistory = [];
+          hideCaptionImmediately();
         },
       },
       { type: "separator" },
@@ -1010,8 +1809,10 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === "media");
 
     registerIPCHandlers();
+    registerAreaSelectionHotkey();
     createAudioEngineWindow();
     createOverlayWindows();
+    createCaptionWindow();
 
     tray = new Tray(createTrayIconImage());
     tray.on("click", () => tray.popUpContextMenu());
@@ -1019,9 +1820,9 @@ if (!app.requestSingleInstanceLock()) {
 
     if (configuration.showSarasAlways) showOverlays();
 
-    screen.on("display-added", createOverlayWindows);
-    screen.on("display-removed", createOverlayWindows);
-    screen.on("display-metrics-changed", createOverlayWindows);
+    screen.on("display-added", refreshDisplayWindows);
+    screen.on("display-removed", refreshDisplayWindows);
+    screen.on("display-metrics-changed", refreshDisplayWindows);
 
     buddyAnimationInterval = setInterval(stepBuddyAnimation, 16);
     startGlobalPushToTalkHook();
@@ -1041,13 +1842,25 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     if (isAppQuitting) return;
     isAppQuitting = true;
+    globalShortcut.unregister("Escape");
+    globalShortcut.unregister("Control+Alt+Shift+S");
+    globalShortcut.unregister("Return");
+    globalShortcut.unregister("Control+Z");
 
     clearInterval(buddyAnimationInterval);
     clearTimeout(transientHideTimer);
     clearTimeout(statusBubbleClearTimer);
-    screen.removeListener("display-added", createOverlayWindows);
-    screen.removeListener("display-removed", createOverlayWindows);
-    screen.removeListener("display-metrics-changed", createOverlayWindows);
+    clearTimeout(captionHideTimer);
+    clearInterval(captionSpeechTimer);
+    screen.removeListener("display-added", refreshDisplayWindows);
+    screen.removeListener("display-removed", refreshDisplayWindows);
+    screen.removeListener("display-metrics-changed", refreshDisplayWindows);
+    clearTimeout(captionSaveTimer);
+    if (captionWindow && !captionWindow.isDestroyed()) captionSettings.bounds = captionWindow.getBounds();
+    persistCaptionSettingsNow();
+    closeAreaSelectionWindows();
+    if (selectedAreaChipWindow && !selectedAreaChipWindow.isDestroyed()) selectedAreaChipWindow.destroy();
+    selectedAreaChipWindow = null;
 
     try {
       uIOhook.removeAllListeners();

@@ -1,0 +1,106 @@
+html, body, #selectionSurface {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  background: transparent;
+  color: #f4f5f8;
+  cursor: crosshair;
+  user-select: none;
+  font-family: Inter, "Segoe UI", "Nirmala UI", "Noto Sans Tamil", system-ui, sans-serif;
+}
+
+#selectionSurface {
+  position: relative;
+  background: rgba(8, 12, 20, 0.28);
+}
+
+#annotationCanvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#selectionRectangle {
+  position: absolute;
+  z-index: 1;
+  display: none;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-radius: 2px;
+  background: rgba(59, 130, 246, 0.12);
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.85), 0 0 18px rgba(59, 130, 246, 0.25);
+  pointer-events: none;
+}
+
+#selectionHint {
+  position: absolute;
+  left: 50%;
+  top: 88px;
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(15, 19, 28, 0.9);
+  color: #f4f5f8;
+  font: 13px/1.4 Inter, "Segoe UI", system-ui, sans-serif;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+#annotationToolbar {
+  position: absolute;
+  z-index: 3;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  background: rgba(19, 22, 30, 0.94);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(16px);
+  -webkit-app-region: no-drag;
+}
+
+#annotationToolbar[hidden] { display: none; }
+
+#annotationToolbar button {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #e9ebf0;
+  font: 17px/1 Inter, "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+#annotationToolbar button:hover,
+#annotationToolbar button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); }
+
+#annotationToolbar .color {
+  min-width: 20px;
+  width: 20px;
+  height: 20px;
+  margin: 0 3px;
+  border: 2px solid rgba(255,255,255,.35);
+  border-radius: 50%;
+}
+
+#annotationToolbar .red { background: #ff3b30; }
+#annotationToolbar .yellow { background: #ffd60a; }
+#annotationToolbar .blue { background: #0a84ff; }
+#annotationToolbar .divider { width: 1px; height: 20px; margin: 0 3px; background: rgba(255,255,255,.13); }
+#annotationToolbar .done { padding: 0 12px; background: #f4f5f8; color: #171a22; font-size: 13px; font-weight: 600; }
+#annotationToolbar .done:hover { background: #fff; }
+
+#selectionSurface[data-tool="pen"],
+#selectionSurface[data-tool="highlighter"],
+#selectionSurface[data-tool="ellipse"],
+#selectionSurface[data-tool="arrow"] { cursor: crosshair; }
