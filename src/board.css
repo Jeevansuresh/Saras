@@ -153,6 +153,8 @@ body {
 .step .katex-display { margin: 0; text-align: left; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
 .step .katex { font-size: 1.24em; color: inherit; }
 .step.text { font: 400 17px/1.5 var(--serif-text); padding-top: 9px; padding-bottom: 9px; }
+.step.text .inline-math .katex { font-size: 1.05em; }
+.step.text sup, .step.text sub { font-size: 0.7em; }
 .step.error { font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; color: #c2413b; }
 
 #cards {

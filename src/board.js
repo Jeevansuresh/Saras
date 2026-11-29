@@ -16,6 +16,114 @@ function renderMath(element, latex) {
   }
 }
 
+// ---------- notes: text with maths inside ----------
+
+// Unicode maths Claude often types, mapped to LaTeX so KaTeX can render it.
+const unicodeToLatex = [
+  [/½/g, "\\tfrac{1}{2}"], [/⅓/g, "\\tfrac{1}{3}"], [/¼/g, "\\tfrac{1}{4}"], [/∞/g, "\\infty "], [/∫/g, "\\int "],
+  [/−/g, "-"], [/×/g, "\\times "], [/·/g, "\\cdot "], [/≤/g, "\\le "], [/≥/g, "\\ge "], [/≠/g, "\\ne "], [/→/g, "\\to "],
+  [/⇒/g, "\\Rightarrow "], [/π/g, "\\pi "], [/√/g, "\\sqrt "],
+  [/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, (m) => `^{${[...m].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c)).join("")}}`],
+  [/([₀₁₂₃₄₅₆₇₈₉]+)/g, (m) => `_{${[...m].map((c) => "₀₁₂₃₄₅₆₇₈₉".indexOf(c)).join("")}}`],
+];
+const toLatex = (text) => unicodeToLatex.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
+
+function appendInlineMath(parent, latex) {
+  const span = document.createElement("span");
+  span.className = "inline-math";
+  try {
+    window.katex.render(toLatex(latex), span, { displayMode: false, throwOnError: true, strict: "ignore", trust: false });
+  } catch {
+    // Still readable: real superscripts and subscripts instead of ^{ } and _{ }.
+    span.innerHTML = "";
+    const parts = String(latex).split(/(\^\{[^}]*\}|_\{[^}]*\}|\^[^\s{]|_[^\s{])/);
+    for (const part of parts) {
+      if (!part) continue;
+      const match = part.match(/^([\^_])\{?([^}]*)\}?$/);
+      if (match) {
+        const el = document.createElement(match[1] === "^" ? "sup" : "sub");
+        el.textContent = match[2];
+        span.append(el);
+      } else span.append(document.createTextNode(part));
+    }
+  }
+  parent.append(span);
+}
+
+const mathWordPattern = /[\\^_=+\/()∫∞½⅓¼·×≤≥≠→⇒√⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]|^-?\d+([.,]\d+)?$|^[a-zA-Zα-ωΑ-Ω]$|^d[a-z]$/;
+
+/** Renders a note: $…$ and \( … \) are maths; without markers, maths-looking
+ *  runs of words are found and rendered, everything else stays text. */
+function renderNote(element, text) {
+  element.replaceChildren();
+  const explicit = /\$([^$]+)\$|\\\((.+?)\\\)/g;
+  if (explicit.test(text)) {
+    explicit.lastIndex = 0;
+    let last = 0;
+    for (const match of text.matchAll(explicit)) {
+      if (match.index > last) element.append(document.createTextNode(text.slice(last, match.index)));
+      appendInlineMath(element, match[1] ?? match[2]);
+      last = match.index + match[0].length;
+    }
+    if (last < text.length) element.append(document.createTextNode(text.slice(last)));
+    return;
+  }
+  if (!/[\\^_=∫∞½⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]/.test(text)) {
+    element.textContent = text;
+    return;
+  }
+  // Group consecutive maths-looking words; a trailing comma or colon ends a run
+  // unless brackets are still open (as in "B(p, q)").
+  const words = text.split(/(\s+)/);
+  let run = [];
+  let depth = 0;
+  const flush = () => {
+    if (!run.length) return;
+    // Lone single letters or numbers aren't worth rendering as maths on their own.
+    const joined = run.join("").trim();
+    if (/^[a-zA-Z0-9]$/.test(joined)) element.append(document.createTextNode(run.join("")));
+    else appendInlineMath(element, joined);
+    run = [];
+  };
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i];
+    if (/^\s+$/.test(word)) {
+      if (run.length) run.push(word);
+      else element.append(document.createTextNode(word));
+      continue;
+    }
+    const core = word.replace(/[,:;.]+$/, "");
+    const tail = word.slice(core.length);
+    if (core && mathWordPattern.test(core)) {
+      for (const ch of core) depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
+      if (tail && depth > 0) run.push(word);
+      else {
+        run.push(core);
+        if (tail) { flush(); depth = 0; element.append(document.createTextNode(tail)); }
+      }
+    } else {
+      while (run.length && /^\s+$/.test(run[run.length - 1])) element.append(document.createTextNode(run.pop()));
+      flush();
+      depth = 0;
+      element.append(document.createTextNode(word));
+    }
+  }
+  flush();
+}
+
+// ---------- fit wide equations ----------
+
+/** Shrinks an equation that is wider than the board instead of scrolling it. */
+function fitToWidth(step) {
+  const display = step.querySelector(".katex-display");
+  if (!display) return;
+  display.style.fontSize = "";
+  const available = display.clientWidth;
+  const needed = display.scrollWidth;
+  if (available > 0 && needed > available + 1) display.style.fontSize = `${Math.max(0.6, (available / needed) * 0.98).toFixed(3)}em`;
+}
+new ResizeObserver(() => requestAnimationFrame(() => stepsElement.querySelectorAll(".step.math").forEach(fitToWidth))).observe(stepsElement);
+
 function markCurrent(element) {
   for (const step of stepsElement.querySelectorAll(".step.current")) step.classList.remove("current");
   element.classList.add("current");
@@ -23,7 +131,7 @@ function markCurrent(element) {
 }
 
 window.saras.on("board-reset", ({ title } = {}) => {
-  titleElement.textContent = title || "Board";
+  renderNote(titleElement, title || "Board");
   stepsElement.replaceChildren();
   cardsElement.replaceChildren();
 });
@@ -31,9 +139,10 @@ window.saras.on("board-reset", ({ title } = {}) => {
 window.saras.on("board-step", ({ kind, content } = {}) => {
   const step = document.createElement("li");
   step.className = `step ${kind === "text" ? "text" : "math"}`;
-  if (kind === "text") step.textContent = String(content || "");
+  if (kind === "text") renderNote(step, String(content || ""));
   else renderMath(step, String(content || ""));
   stepsElement.append(step);
+  if (kind !== "text") requestAnimationFrame(() => fitToWidth(step));
   markCurrent(step);
 });
 

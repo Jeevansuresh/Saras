@@ -78,7 +78,7 @@ app.whenReady().then(async () => {
     cards: [...document.querySelectorAll(".card iframe")].map((frame) => frame.getAttribute("sandbox")),
   })`);
   console.log(summary);
-  check(summary.title.startsWith("∫"), "board title set");
+  check(summary.title.includes("∫"), "board title set (rendered as maths)");
   check(summary.steps === 6 && summary.katex === 5, "5 KaTeX steps + 1 fallback step rendered");
   check(summary.errors === 1, "invalid LaTeX shown as source, not crash");
   check(summary.current === 1, "exactly one current step");
