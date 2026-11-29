@@ -42,3 +42,23 @@ body {
   opacity: 1;
   transform: translateY(0);
 }
+
+#formula {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-left: 3px solid #3b82f6;
+  border-radius: 8px;
+  background: rgba(59, 130, 246, 0.12);
+  white-space: normal;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+#formula .katex-display { margin: 0; text-align: left; }
+#formula .katex-display > .katex { text-align: left; }
+#formula .katex { font-size: 1.1em; color: #ffffff; }
+#formula.fresh { animation: formula-in 320ms ease; }
+
+@keyframes formula-in {
+  from { opacity: 0; transform: translateY(4px); }
+}

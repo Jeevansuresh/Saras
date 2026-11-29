@@ -33,6 +33,16 @@ const { spawn } = require("child_process");
 const { uIOhook, UiohookKey } = require("uiohook-napi");
 const { companionVoiceResponseSystemPrompt } = require("./systemPrompt");
 const { parsePointingCoordinates } = require("./pointParsing");
+const { parseReply, compactReplyForHistory } = require("./visuals/replyParser");
+const {
+  registerCardSchemePrivileges,
+  registerCardProtocol,
+  createBoardController,
+} = require("./visuals/boardWindow");
+const { boardDemoReply, planeDemoReply } = require("./visuals/demoReply");
+
+// The sandboxed scheme for visual cards must be registered before "ready".
+registerCardSchemePrivileges();
 
 // MARK: - Configuration
 
@@ -128,6 +138,19 @@ let pendingSelectedArea = null;
 let selectedAreaChipWindow = null;
 let lastSelectedAreaChipPositionAt = 0;
 let hasLoggedAreaHotkeyUnavailable = false;
+/** Latest maths step, shown rendered above the caption text. */
+let activeCaptionFormula = "";
+/** The visual board window; created once the app is ready. */
+let board = null;
+/** Marks Claude drew on the real screen: { kind, points, radius, label, shownAt }. */
+let activeScreenMarks = [];
+const screenMarkLifetimeMs = 9000;
+/** Strokes the user drew while holding Ctrl + Alt, in global screen DIPs. */
+let inkStrokes = [];
+let isInkModeOn = false;
+let inkClearTimer = null;
+let nextInkComposeId = 0;
+let inkHintShownCount = 0;
 captionSettings = loadCaptionSettings();
 
 let tray = null;
@@ -239,8 +262,16 @@ function createCaptionWindow() {
     if (activeCaptionText && captionSettings.showCaptions) {
       captionWindow.showInactive();
       sendToCaptionWindow("caption-show", { text: activeCaptionText, visibleCharacters: activeCaptionVisibleCharacters });
+      if (activeCaptionFormula) sendToCaptionWindow("caption-formula", { latex: activeCaptionFormula });
     }
   });
+}
+
+/** Shows a maths step, rendered, above the spoken words in the caption. */
+function showCaptionFormula(latex) {
+  if (!activeCaptionText || !captionSettings.showCaptions) return;
+  activeCaptionFormula = latex;
+  sendToCaptionWindow("caption-formula", { latex });
 }
 
 function keepCaptionWindowOnScreen() {
@@ -266,12 +297,14 @@ function keepCaptionWindowOnScreen() {
 function refreshDisplayWindows() {
   createOverlayWindows();
   keepCaptionWindowOnScreen();
+  board?.keepOnScreen();
 }
 
 function hideCaptionImmediately() {
   clearTimeout(captionHideTimer);
   clearInterval(captionSpeechTimer);
   activeCaptionText = "";
+  activeCaptionFormula = "";
   activeCaptionVisibleCharacters = 0;
   sendToCaptionWindow("caption-hide");
 }
@@ -319,6 +352,94 @@ function finishCaptionSpeech() {
   sendToCaptionWindow("caption-progress", { visibleCharacters: activeCaptionVisibleCharacters });
   clearTimeout(captionHideTimer);
   captionHideTimer = setTimeout(hideCaptionImmediately, 2000);
+}
+
+// MARK: - Drawing On The Screen
+//
+// While Ctrl + Alt is held, the overlays take the mouse so the user can circle
+// or underline what they mean. The strokes stay visible during the answer and
+// are drawn onto the screenshot Claude gets.
+
+function sendToOverlays(channel, payload) {
+  for (const { window } of overlayWindows) {
+    if (!isAppQuitting && !window.isDestroyed()) window.webContents.send(channel, payload);
+  }
+}
+
+function setInkMode(enabled) {
+  isInkModeOn = enabled;
+  for (const { window } of overlayWindows) {
+    if (!window.isDestroyed()) window.setIgnoreMouseEvents(!enabled);
+  }
+  sendToOverlays("ink-mode", { enabled });
+}
+
+function clearInk() {
+  clearTimeout(inkClearTimer);
+  inkStrokes = [];
+  sendToOverlays("ink-clear");
+}
+
+/** Draws the user's strokes onto one screenshot (in an overlay renderer); resolves to base64 JPEG or null. */
+function composeInkOntoCapture(capture, strokes) {
+  const overlay = overlayWindows.find(({ window }) => !window.isDestroyed());
+  if (!overlay) return Promise.resolve(null);
+  const { displayBounds, pointMapping } = capture;
+  const toImagePoint = (point) => ({
+    x: ((point.x - displayBounds.x) * pointMapping.pixelPerDipX - pointMapping.originX) * (pointMapping.imageWidth / pointMapping.sourceWidth),
+    y: ((point.y - displayBounds.y) * pointMapping.pixelPerDipY - pointMapping.originY) * (pointMapping.imageHeight / pointMapping.sourceHeight),
+  });
+  const composeId = ++nextInkComposeId;
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => finish(null), 4000);
+    function finish(result) {
+      clearTimeout(timeout);
+      ipcMain.removeListener("ink-composed", onComposed);
+      resolve(result);
+    }
+    function onComposed(event, result = {}) {
+      if (event.sender !== overlay.window.webContents || result.composeId !== composeId) return;
+      if (result.error) console.warn("⚠️ Could not draw the marks onto the screenshot:", result.error);
+      finish(result.imageBase64 || null);
+    }
+    ipcMain.on("ink-composed", onComposed);
+    overlay.window.webContents.send("ink-compose", {
+      composeId,
+      imageBase64: capture.base64Image,
+      mediaType: capture.mediaType,
+      strokes: strokes.map((stroke) => stroke.map(toImagePoint)),
+      lineWidth: Math.max(3, Math.round(4 * pointMapping.pixelPerDipX * (pointMapping.imageWidth / pointMapping.sourceWidth))),
+    });
+  });
+}
+
+/**
+ * The images sent to Claude: each screen, and right after any screen the user
+ * drew on, the same screen with their marks. Pointing still uses the clean
+ * screens' numbers, so the marked copies never shift :screenN.
+ */
+async function buildImagesWithInk(screenCaptures, strokes) {
+  if (!strokes.length) return screenCaptures;
+  const images = [];
+  for (const [index, capture] of screenCaptures.entries()) {
+    images.push(capture);
+    const bounds = capture.displayBounds;
+    const strokesOnScreen = strokes.filter((stroke) => stroke.some((point) =>
+      point.x >= bounds.x && point.x < bounds.x + bounds.width && point.y >= bounds.y && point.y < bounds.y + bounds.height));
+    if (!strokesOnScreen.length || !capture.pointMapping) continue;
+    const markedImage = await composeInkOntoCapture(capture, strokesOnScreen);
+    if (!markedImage) continue;
+    if (process.env.SARAS_TEST_OUTPUT_DIR) {
+      fs.writeFileSync(path.join(process.env.SARAS_TEST_OUTPUT_DIR, `marked-screen-${index + 1}.jpg`), Buffer.from(markedImage, "base64"));
+    }
+    const screenName = screenCaptures.length === 1 ? "the screen above" : `screen ${index + 1} above`;
+    images.push({
+      base64Image: markedImage,
+      mediaType: "image/jpeg",
+      label: `the same image as ${screenName}, with red marks the user drew while asking. the marks show what they mean by "this", "here" or "this part". read text from the clean image; use the clean image's coordinates (and its screen number) for pointing and [MARK] tags.`,
+    });
+  }
+  return images;
 }
 
 // MARK: - Buddy Animation State (computed here, rendered by overlays)
@@ -388,6 +509,10 @@ function createOverlayWindows() {
       // Bounds can drift on mixed-DPI setups during creation; re-pin them.
       overlayWindow.setBounds(displayBounds);
       if (areOverlaysVisible) overlayWindow.showInactive();
+      if (isInkModeOn) {
+        overlayWindow.setIgnoreMouseEvents(false);
+        overlayWindow.webContents.send("ink-mode", { enabled: true });
+      }
     });
 
     overlayWindows.push({ window: overlayWindow, displayBounds });
@@ -419,7 +544,7 @@ function scheduleTransientHideIfNeeded() {
   clearTimeout(transientHideTimer);
   transientHideTimer = setTimeout(function checkIfInteractionFinished() {
     const isInteractionStillRunning =
-      voiceState !== "idle" || isTextToSpeechPlaying || activePointingAnimation !== null;
+      voiceState !== "idle" || isTextToSpeechPlaying || activePointingAnimation !== null || activeScreenMarks.length > 0;
     if (isInteractionStillRunning) {
       transientHideTimer = setTimeout(checkIfInteractionFinished, 250);
       return;
@@ -432,6 +557,13 @@ function scheduleTransientHideIfNeeded() {
 
 function setVoiceState(newVoiceState) {
   voiceState = newVoiceState;
+  // Keep the user's drawing up during the answer, then clear it.
+  if (voiceState === "idle" && inkStrokes.length) {
+    clearTimeout(inkClearTimer);
+    inkClearTimer = setTimeout(() => {
+      if (voiceState === "idle") clearInk();
+    }, 5000);
+  }
   if (voiceState === "idle" && activeTurn && !activeTurn.cancelled) {
     activeTurn = null;
     currentResponseAbortController = null;
@@ -479,7 +611,7 @@ function cancelCurrentReply() {
   currentResponseAbortController = null;
   if (turn.historyEntry) {
     turn.historyEntry.assistantResponse = "";
-  } else {
+  } else if (!turn.isScripted) {
     conversationHistory.push({ userTranscript: turn.userTranscript, assistantResponse: "" });
     if (conversationHistory.length > 10) conversationHistory = conversationHistory.slice(-10);
   }
@@ -487,6 +619,7 @@ function cancelCurrentReply() {
   stopAllSpeech();
   hideCaptionImmediately();
   activePointingAnimation = null;
+  activeScreenMarks = [];
   statusBubbleText = "";
   setVoiceState("idle");
   scheduleTransientHideIfNeeded();
@@ -585,6 +718,8 @@ function discardSelectedArea() {
   selectedAreaChipWindow = null;
 }
 
+const selectedAreaChipSize = { width: 164, height: 48 };
+
 function showSelectedAreaChip() {
   if (!pendingSelectedArea || isAppQuitting) return;
   if (selectedAreaChipWindow && !selectedAreaChipWindow.isDestroyed()) {
@@ -592,8 +727,11 @@ function showSelectedAreaChip() {
     return;
   }
   selectedAreaChipWindow = new BrowserWindow({
-    width: 164,
-    height: 48,
+    ...selectedAreaChipSize,
+    minWidth: selectedAreaChipSize.width,
+    maxWidth: selectedAreaChipSize.width,
+    minHeight: selectedAreaChipSize.height,
+    maxHeight: selectedAreaChipSize.height,
     frame: false,
     transparent: true,
     resizable: false,
@@ -628,11 +766,15 @@ function updateSelectedAreaChipPosition() {
   lastSelectedAreaChipPositionAt = Date.now();
   const display = screen.getDisplayNearestPoint(buddyPosition);
   const area = display.workArea;
-  const { width, height } = selectedAreaChipWindow.getBounds();
+  const { width, height } = selectedAreaChipSize;
   const x = Math.max(area.x, Math.min(area.x + area.width - width, Math.round(buddyPosition.x + 26)));
   const y = Math.max(area.y, Math.min(area.y + area.height - height, Math.round(buddyPosition.y + 24)));
   const bounds = selectedAreaChipWindow.getBounds();
-  if (bounds.x !== x || bounds.y !== y) selectedAreaChipWindow.setPosition(x, y, false);
+  // setBounds with a fixed size: repeated setPosition calls make the window
+  // grow a pixel at a time on Windows displays scaled above 100%.
+  if (bounds.x !== x || bounds.y !== y || bounds.width !== selectedAreaChipSize.width || bounds.height !== selectedAreaChipSize.height) {
+    selectedAreaChipWindow.setBounds({ x, y, ...selectedAreaChipSize }, false);
+  }
 }
 
 function showStatusBubble(text, durationMs = 6000) {
@@ -720,9 +862,15 @@ function stepBuddyAnimation() {
   buddyHeadingRadians += (targetHeadingRadians - buddyHeadingRadians) * 0.25;
 
   updateSelectedAreaChipPosition();
+  if (activeScreenMarks.length) {
+    const now = Date.now();
+    activeScreenMarks = activeScreenMarks.filter((mark) => now - mark.shownAt < screenMarkLifetimeMs);
+  }
   if (!areOverlaysVisible) return;
 
+  const frameTime = Date.now();
   const frame = {
+    screenMarks: activeScreenMarks.map((mark) => ({ ...mark, ageMs: frameTime - mark.shownAt, lifetimeMs: screenMarkLifetimeMs })),
     buddyX: buddyPosition.x,
     buddyY: buddyPosition.y,
     headingRadians: buddyHeadingRadians,
@@ -1333,7 +1481,6 @@ const sentenceBoundaryPattern = /[.!?।]+["')\]]*\s+|\n+/g;
 // After the first sentence, batch text into requests of at least this size so
 // there are fewer round trips while earlier audio is already playing.
 const minimumLaterSpeechChunkCharacters = 140;
-const pointTagAtEndPattern = /\[POINT:[^\]]*\]\s*$/;
 
 /**
  * Speaks a Claude reply while it is still streaming. Each finished sentence
@@ -1343,10 +1490,15 @@ const pointTagAtEndPattern = /\[POINT:[^\]]*\]\s*$/;
  * whole reply plus one long TTS request.
  *
  * push(fullTextSoFar) is called on every text delta; finish(fullText) once
- * the stream ends. Anything from a "[" onward is held back until finish so a
- * trailing [POINT:...] tag is never read aloud.
+ * the stream ends. The reply is run through parseReply, so board, visual,
+ * mark and point tags are never read aloud, and a tag that is still
+ * streaming holds speech back until it closes.
+ *
+ * Visual events (board steps, cards, screen marks) are revealed through
+ * onVisualEvent when playback reaches the sentence they were written before:
+ * the main process calls revealUpTo() with the audio's caption progress.
  */
-function createStreamingSpeaker(responseAbortSignal, turnId) {
+function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () => {}) {
   let consumedLength = 0;
   let spokenText = "";
   let languageCode = null;
@@ -1354,16 +1506,55 @@ function createStreamingSpeaker(responseAbortSignal, turnId) {
   let speechError = null;
   let queuedChunkCount = 0;
   let playbackChain = Promise.resolve();
+  // Maps reply positions (speakable text) to caption positions (spokenText).
+  const chunkRanges = [];
+  const pendingVisualEvents = [];
+  let handledEventCount = 0;
+  let heardCaptionCharacters = -1;
+  let isEverythingQueued = false;
 
-  function queueChunk(rawChunk) {
+  function captionPositionForOffset(offset) {
+    for (const range of chunkRanges) {
+      if (offset >= range.rawStart && offset < range.rawEnd) {
+        const fraction = (offset - range.rawStart) / Math.max(1, range.rawEnd - range.rawStart);
+        return range.captionStart + Math.floor(fraction * (range.captionEnd - range.captionStart));
+      }
+    }
+    // Past every queued sentence: it belongs to text not spoken yet.
+    return isEverythingQueued ? spokenText.length : null;
+  }
+
+  function revealDueVisualEvents() {
+    while (pendingVisualEvents.length) {
+      const position = captionPositionForOffset(pendingVisualEvents[0].offset);
+      if (position === null || position > heardCaptionCharacters) break;
+      onVisualEvent(pendingVisualEvents.shift());
+    }
+  }
+
+  function takeNewVisualEvents(events) {
+    for (const event of events.slice(handledEventCount)) {
+      // A new board can open straight away (it shows only a title); steps wait for the voice.
+      if (event.type === "board" && pendingVisualEvents.length === 0) onVisualEvent(event);
+      else pendingVisualEvents.push(event);
+    }
+    handledEventCount = events.length;
+    revealDueVisualEvents();
+  }
+
+  function queueChunk(rawChunk, rawStart, rawEnd) {
     const textChunk = rawChunk.trim();
-    if (!textChunk) return;
+    if (!textChunk) {
+      chunkRanges.push({ rawStart, rawEnd, captionStart: spokenText.length, captionEnd: spokenText.length });
+      return;
+    }
     // Once any Tamil appears, stay on the Tamil voice for the rest of the reply.
     if (tamilScriptPattern.test(textChunk)) languageCode = "ta-IN";
     const chunkLanguageCode = languageCode || "en-IN";
     const captionStart = spokenText ? spokenText.length + 1 : 0;
     spokenText = spokenText ? `${spokenText} ${textChunk}` : textChunk;
     const captionEnd = spokenText.length;
+    chunkRanges.push({ rawStart, rawEnd, captionStart, captionEnd });
     queuedChunkCount += 1;
 
     // Start the request now; play it only after every earlier chunk.
@@ -1394,47 +1585,171 @@ function createStreamingSpeaker(responseAbortSignal, turnId) {
     });
   }
 
-  function queueText(text) {
-    for (const piece of splitTextForTextToSpeech(text)) queueChunk(piece);
+  /** Queues `text` (which starts at reply position `baseOffset`) in request-sized pieces. */
+  function queueText(text, baseOffset) {
+    const pieces = splitTextForTextToSpeech(text);
+    if (!pieces.length) {
+      if (text) queueChunk("", baseOffset, baseOffset + text.length);
+      return;
+    }
+    let searchFrom = 0;
+    pieces.forEach((piece, pieceIndex) => {
+      const foundAt = text.indexOf(piece, searchFrom);
+      const pieceEnd = pieceIndex === pieces.length - 1
+        ? text.length
+        : (foundAt === -1 ? searchFrom : foundAt) + piece.length;
+      queueChunk(piece, baseOffset + searchFrom, baseOffset + pieceEnd);
+      searchFrom = pieceEnd;
+    });
   }
 
   return {
     push(fullTextSoFar) {
-      if (responseAbortSignal.aborted || speechError) return;
-      const bracketIndex = fullTextSoFar.indexOf("[");
-      const speakableText = bracketIndex === -1 ? fullTextSoFar : fullTextSoFar.slice(0, bracketIndex);
+      if (responseAbortSignal.aborted) return;
+      const { speakable: speakableText, events } = parseReply(fullTextSoFar);
+      takeNewVisualEvents(events);
+      if (speechError) return;
       const pendingText = speakableText.slice(consumedLength);
       let lastBoundaryEnd = 0;
       for (const match of pendingText.matchAll(sentenceBoundaryPattern)) lastBoundaryEnd = match.index + match[0].length;
       if (lastBoundaryEnd === 0) return;
       if (queuedChunkCount > 0 && lastBoundaryEnd < minimumLaterSpeechChunkCharacters) return;
-      queueText(pendingText.slice(0, lastBoundaryEnd));
+      queueText(pendingText.slice(0, lastBoundaryEnd), consumedLength);
       consumedLength += lastBoundaryEnd;
     },
 
     /** Speaks whatever is left, waits for every request, then closes the queue. */
     async finish(fullText) {
-      if (!responseAbortSignal.aborted && !speechError) {
-        const finalSpeakableText = fullText.replace(pointTagAtEndPattern, "");
-        queueText(finalSpeakableText.slice(consumedLength));
+      if (responseAbortSignal.aborted) return;
+      const { speakable: finalSpeakableText, events } = parseReply(fullText, { final: true });
+      if (!speechError) {
+        queueText(finalSpeakableText.slice(consumedLength), consumedLength);
         consumedLength = finalSpeakableText.length;
       }
+      isEverythingQueued = true;
+      takeNewVisualEvents(events);
       await playbackChain;
       if (responseAbortSignal.aborted) return;
       if (speechError) console.warn("⚠️ Sarvam text-to-speech error:", speechError.message);
       if (hasStartedPlayback) {
         sendToAudioEngine("tts-input-complete", { turnId });
       } else if (speechError && spokenText) {
+        // The Windows voice reports no progress, so reveal on the same
+        // estimated timing the caption uses (about 70 ms per character).
         setVoiceState("responding");
-        await speakWithWindowsVoice(spokenText, spokenText);
+        const estimatedDurationMs = Math.max(1200, spokenText.length * 70);
+        const startedAt = Date.now();
+        const revealTimer = setInterval(() => {
+          const progress = Math.min(1, (Date.now() - startedAt) / estimatedDurationMs);
+          this.revealUpTo(Math.floor(spokenText.length * progress));
+        }, 100);
+        try {
+          await speakWithWindowsVoice(spokenText, spokenText);
+        } finally {
+          clearInterval(revealTimer);
+          if (!responseAbortSignal.aborted) this.revealAll();
+        }
+      } else {
+        this.revealAll();
       }
+    },
+
+    /** Called with the caption progress of the audio that is playing. */
+    revealUpTo(captionCharacters) {
+      heardCaptionCharacters = Math.max(heardCaptionCharacters, captionCharacters);
+      revealDueVisualEvents();
+    },
+
+    /** Shows every remaining visual (speech ended, failed, or was skipped). */
+    revealAll() {
+      isEverythingQueued = true;
+      heardCaptionCharacters = Infinity;
+      revealDueVisualEvents();
     },
 
     /** Drops anything not yet played (used when the reply turns out to be a refusal). */
     discard() {
       speechError = speechError || new Error("discarded");
+      pendingVisualEvents.length = 0;
     },
   };
+}
+
+// MARK: - Visual Board And Screen Marks
+
+/** The capture a tag's coordinates refer to: its :screenN, else the cursor screen. */
+function captureForScreenNumber(screenCaptures, screenNumber, isSelectedArea) {
+  if (screenNumber && screenNumber >= 1 && screenNumber <= screenCaptures.length) return screenCaptures[screenNumber - 1];
+  return isSelectedArea ? screenCaptures[0] : screenCaptures.find((capture) => capture.isCursorScreen);
+}
+
+/**
+ * Converts screenshot pixel coordinates (top-left origin) to global screen
+ * DIPs: scale to the display's DIP bounds, then offset by its origin.
+ */
+function mapCapturePointToGlobal(capture, x, y) {
+  const clampedX = Math.max(0, Math.min(x, capture.screenshotWidthInPixels));
+  const clampedY = Math.max(0, Math.min(y, capture.screenshotHeightInPixels));
+  const displayBounds = capture.displayBounds;
+  const pointMapping = capture.pointMapping;
+  if (pointMapping) {
+    return {
+      x: displayBounds.x + (pointMapping.originX + clampedX * (pointMapping.sourceWidth / pointMapping.imageWidth)) / pointMapping.pixelPerDipX,
+      y: displayBounds.y + (pointMapping.originY + clampedY * (pointMapping.sourceHeight / pointMapping.imageHeight)) / pointMapping.pixelPerDipY,
+    };
+  }
+  return {
+    x: displayBounds.x + clampedX * (displayBounds.width / capture.screenshotWidthInPixels),
+    y: displayBounds.y + clampedY * (displayBounds.height / capture.screenshotHeightInPixels),
+  };
+}
+
+function addScreenMark(turn, mark) {
+  const capture = captureForScreenNumber(turn.screenCaptures || [], mark.screenNumber, turn.isSelectedArea);
+  if (!capture) return;
+  const [a, b, c, d] = mark.numbers;
+  let points;
+  let radius = 0;
+  if (mark.kind === "circle") {
+    points = [mapCapturePointToGlobal(capture, a, b)];
+    const edge = mapCapturePointToGlobal(capture, a + c, b);
+    radius = Math.max(12, Math.abs(edge.x - points[0].x));
+  } else if (mark.kind === "box") {
+    points = [mapCapturePointToGlobal(capture, a, b), mapCapturePointToGlobal(capture, a + c, b + d)];
+  } else {
+    points = [mapCapturePointToGlobal(capture, a, b), mapCapturePointToGlobal(capture, c, d)];
+  }
+  activeScreenMarks.push({ kind: mark.kind, points, radius, label: mark.label, shownAt: Date.now() });
+  showOverlays();
+}
+
+/** Puts one revealed visual event on the board or the screen. */
+function handleVisualEvent(turn, event) {
+  if (!isCurrentTurn(turn) || !board) return;
+  console.log(`🧮 +${Date.now() - turn.startedAt} ms ${event.type}${event.kind ? `/${event.kind}` : ""}: ${String(event.content || event.title || event.label || "").slice(0, 48)}`);
+  const ensureBoardStarted = (title = "") => {
+    if (!turn.hasBoard) {
+      board.reset(title);
+      turn.hasBoard = true;
+    }
+  };
+  if (event.type === "board") {
+    // A title that comes after this answer already put something on the board
+    // only renames it; clearing would wipe a card or steps from seconds ago.
+    if (turn.hasBoard) board.setTitle(event.title);
+    else ensureBoardStarted(event.title);
+  } else if (event.type === "step") {
+    ensureBoardStarted();
+    board.addStep(event.kind, event.content);
+    if (event.kind === "math") showCaptionFormula(event.content);
+  } else if (event.type === "visual") {
+    ensureBoardStarted();
+    board.addVisual(event.html, event.title);
+  } else if (event.type === "mark") {
+    addScreenMark(turn, event);
+  } else if (event.type === "cue") {
+    board.cue(event.name);
+  }
 }
 
 // MARK: - Push To Talk
@@ -1452,16 +1767,24 @@ function handlePushToTalkPressed() {
   stopAllSpeech();
   hideCaptionImmediately();
   activePointingAnimation = null;
+  activeScreenMarks = [];
   statusBubbleText = "";
+  clearInk();
 
   showOverlays();
   setVoiceState("listening");
   latestAudioLevel = 0;
+  setInkMode(true);
+  if (inkHintShownCount < 3) {
+    inkHintShownCount += 1;
+    showStatusBubble("talk, and drag the mouse to circle what you mean", 2600);
+  }
 
   sendToAudioEngine("recording-start", { sessionId, liveTranscriptionURL: buildLiveTranscriptionURL() });
 }
 
 async function handlePushToTalkReleased() {
+  setInkMode(false);
   if (voiceState !== "listening") return;
   const sessionId = pushToTalkSessionCounter;
   setVoiceState("processing");
@@ -1510,6 +1833,8 @@ async function handlePushToTalkReleased() {
 }
 
 function handlePushToTalkCancelled() {
+  setInkMode(false);
+  clearInk();
   sendToAudioEngine("recording-cancel", { sessionId: pushToTalkSessionCounter });
   setVoiceState("idle");
   scheduleTransientHideIfNeeded();
@@ -1573,11 +1898,33 @@ function startGlobalPushToTalkHook() {
 
 // MARK: - AI Response Pipeline
 
-async function sendTranscriptToClaudeWithScreenshot(transcript) {
+/** Plays a canned reply through the same pipeline, as if Claude were streaming it. */
+async function streamScriptedResponse(responseText, abortSignal, onTextDelta) {
+  for (let length = 0; length < responseText.length;) {
+    await new Promise((resolve) => setTimeout(resolve, 18));
+    if (abortSignal.aborted) throw new Error("aborted");
+    length = Math.min(responseText.length, length + 6);
+    onTextDelta(responseText.slice(0, length));
+  }
+  return { responseText, stopReason: "end_turn" };
+}
+
+function playBoardDemo() {
+  if (areaSelectionActive) cancelAreaSelection();
+  sendTranscriptToClaudeWithScreenshot("(board demo)", { scriptedResponse: boardDemoReply });
+}
+
+function playDiagramDemo() {
+  if (areaSelectionActive) cancelAreaSelection();
+  sendTranscriptToClaudeWithScreenshot("(diagram demo)", { scriptedResponse: planeDemoReply });
+}
+
+async function sendTranscriptToClaudeWithScreenshot(transcript, { scriptedResponse = null } = {}) {
   if (activeTurn) cancelCurrentReply();
   else currentResponseAbortController?.abort();
   stopAllSpeech();
   hideCaptionImmediately();
+  activeScreenMarks = [];
   const responseAbortController = new AbortController();
   currentResponseAbortController = responseAbortController;
   const turn = {
@@ -1586,6 +1933,11 @@ async function sendTranscriptToClaudeWithScreenshot(transcript) {
     userTranscript: transcript,
     cancelled: false,
     historyEntry: null,
+    speaker: null,
+    screenCaptures: [],
+    isSelectedArea: false,
+    hasBoard: false,
+    isScripted: Boolean(scriptedResponse),
   };
   activeTurn = turn;
 
@@ -1595,20 +1947,31 @@ async function sendTranscriptToClaudeWithScreenshot(transcript) {
   try {
     if (selectedAreaCapturePromise) await selectedAreaCapturePromise;
     if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
-    const selectedArea = pendingSelectedArea;
+    const selectedArea = scriptedResponse ? null : pendingSelectedArea;
     if (selectedArea) discardSelectedArea();
-    const screenCaptures = selectedArea ? selectedArea.images : await captureAllScreensAsJPEG();
+    const screenCaptures = scriptedResponse ? [] : selectedArea ? selectedArea.images : await captureAllScreensAsJPEG();
     if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
+    const strokes = selectedArea || scriptedResponse ? [] : inkStrokes.slice();
+    const imagesForClaude = await buildImagesWithInk(screenCaptures, strokes);
+    if (strokes.length) console.log(`✏️ Sending ${strokes.length} drawn stroke(s) with the question`);
+    if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
+    turn.screenCaptures = screenCaptures;
+    turn.isSelectedArea = Boolean(selectedArea);
 
-    const streamingSpeaker = createStreamingSpeaker(responseAbortController.signal, turn.id);
-    const { responseText, stopReason } = await streamClaudeResponse({
-      labeledImages: screenCaptures,
-      userPrompt: transcript,
-      abortSignal: responseAbortController.signal,
-      selectedArea: Boolean(selectedArea),
-      annotatedArea: Boolean(selectedArea?.annotatedArea),
-      onTextDelta: (textSoFar) => streamingSpeaker.push(textSoFar),
-    });
+    const streamingSpeaker = createStreamingSpeaker(responseAbortController.signal, turn.id,
+      (event) => handleVisualEvent(turn, event));
+    turn.speaker = streamingSpeaker;
+    const onTextDelta = (textSoFar) => streamingSpeaker.push(textSoFar);
+    const { responseText, stopReason } = scriptedResponse
+      ? await streamScriptedResponse(scriptedResponse, responseAbortController.signal, onTextDelta)
+      : await streamClaudeResponse({
+        labeledImages: imagesForClaude,
+        userPrompt: transcript,
+        abortSignal: responseAbortController.signal,
+        selectedArea: Boolean(selectedArea),
+        annotatedArea: Boolean(selectedArea?.annotatedArea),
+        onTextDelta,
+      });
     if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
 
     if (stopReason === "refusal") {
@@ -1619,47 +1982,32 @@ async function sendTranscriptToClaudeWithScreenshot(transcript) {
       return;
     }
 
-    const parseResult = parsePointingCoordinates(responseText);
-    const spokenText = parseResult.spokenText;
+    // Board, visual and mark tags may sit anywhere; the point tag is parsed from
+    // the spoken text with every other tag removed.
+    const parsedReply = parseReply(responseText, { final: true });
+    const parseResult = parsePointingCoordinates(`${parsedReply.speakable.trim()} ${parsedReply.pointTag}`.trim());
+    const spokenText = parseResult.spokenText.replace(/[ \t]*\n[ \t\n]*/g, " ");
 
     // Pick the capture Claude referenced (screenN), else the cursor screen.
-    const targetScreenCapture = selectedArea
-      ? (parseResult.screenNumber && parseResult.screenNumber >= 1 && parseResult.screenNumber <= screenCaptures.length
-        ? screenCaptures[parseResult.screenNumber - 1]
-        : screenCaptures[0])
-      : (parseResult.screenNumber && parseResult.screenNumber >= 1 && parseResult.screenNumber <= screenCaptures.length
-        ? screenCaptures[parseResult.screenNumber - 1]
-        : screenCaptures.find((capture) => capture.isCursorScreen));
-
+    const targetScreenCapture = captureForScreenNumber(screenCaptures, parseResult.screenNumber, Boolean(selectedArea));
     if (parseResult.coordinate && targetScreenCapture) {
-      // Claude's coordinates are screenshot pixels (top-left origin). Scale to
-      // the display's DIP bounds, then offset into global screen coordinates.
-      const screenshotWidth = targetScreenCapture.screenshotWidthInPixels;
-      const screenshotHeight = targetScreenCapture.screenshotHeightInPixels;
-      const displayBounds = targetScreenCapture.displayBounds;
-      const clampedX = Math.max(0, Math.min(parseResult.coordinate.x, screenshotWidth));
-      const clampedY = Math.max(0, Math.min(parseResult.coordinate.y, screenshotHeight));
-      const pointMapping = targetScreenCapture.pointMapping;
-      const globalTargetPoint = pointMapping
-        ? {
-            x: displayBounds.x + (pointMapping.originX + clampedX * (pointMapping.sourceWidth / pointMapping.imageWidth)) / pointMapping.pixelPerDipX,
-            y: displayBounds.y + (pointMapping.originY + clampedY * (pointMapping.sourceHeight / pointMapping.imageHeight)) / pointMapping.pixelPerDipY,
-          }
-        : {
-            x: displayBounds.x + clampedX * (displayBounds.width / screenshotWidth),
-            y: displayBounds.y + clampedY * (displayBounds.height / screenshotHeight),
-          };
+      const globalTargetPoint = mapCapturePointToGlobal(targetScreenCapture, parseResult.coordinate.x, parseResult.coordinate.y);
       startPointingAnimation(globalTargetPoint, parseResult.elementLabel);
       console.log(`🎯 Pointing at "${parseResult.elementLabel || "element"}"`, globalTargetPoint);
     }
 
-    turn.historyEntry = { userTranscript: transcript, assistantResponse: spokenText };
-    conversationHistory.push(turn.historyEntry);
-    if (conversationHistory.length > 10) {
-      conversationHistory = conversationHistory.slice(-10);
+    if (!scriptedResponse) {
+      // Keep the tags (so Claude remembers what it put on the board), minus card HTML.
+      turn.historyEntry = { userTranscript: transcript, assistantResponse: compactReplyForHistory(responseText).trim() };
+      conversationHistory.push(turn.historyEntry);
+      if (conversationHistory.length > 10) {
+        conversationHistory = conversationHistory.slice(-10);
+      }
     }
 
     console.log(`🤖 Saras: ${spokenText}`);
+    const boardEventCount = parsedReply.events.filter((event) => event.type !== "mark").length;
+    if (boardEventCount) console.log(`🧮 Board: ${boardEventCount} item(s)`);
     await streamingSpeaker.finish(responseText);
   } catch (error) {
     if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
@@ -1700,12 +2048,14 @@ function registerIPCHandlers() {
     if (!activeTurn || activeTurn.id !== turnId || activeTurn.cancelled) return;
     console.log(`⏱️ First audio ${Date.now() - activeTurn.startedAt} ms after the question was sent`);
     isTextToSpeechPlaying = true;
+    activeTurn.speaker?.revealUpTo(0);
     if (voiceState === "processing" || voiceState === "idle") setVoiceState("responding");
   });
 
   ipcMain.on("tts-ended", (_event, { turnId } = {}) => {
     if (!activeTurn || activeTurn.id !== turnId || activeTurn.cancelled) return;
     isTextToSpeechPlaying = false;
+    activeTurn.speaker?.revealAll();
     finishCaptionSpeech();
     // "processing" covers playback that failed before it ever started.
     if (voiceState === "responding" || voiceState === "processing") setVoiceState("idle");
@@ -1713,7 +2063,20 @@ function registerIPCHandlers() {
   });
 
   ipcMain.on("tts-caption-progress", (_event, { turnId, visibleCharacters } = {}) => {
-    if (activeTurn?.id === turnId && !activeTurn.cancelled) updateCaptionProgress(visibleCharacters);
+    if (activeTurn?.id !== turnId || activeTurn.cancelled) return;
+    activeTurn.speaker?.revealUpTo(visibleCharacters);
+    updateCaptionProgress(visibleCharacters);
+  });
+
+  ipcMain.on("ink-stroke", (event, { points } = {}) => {
+    if (!overlayWindows.some(({ window }) => !window.isDestroyed() && window.webContents === event.sender)) return;
+    if (!Array.isArray(points) || points.length < 2 || points.length > 5000) return;
+    const cleanPoints = points.filter((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)).map(({ x, y }) => ({ x, y }));
+    if (cleanPoints.length >= 2) inkStrokes.push(cleanPoints);
+  });
+
+  ipcMain.on("board-close", (event) => {
+    if (board && event.sender.id === board.webContentsId()) board.hide();
   });
 
   ipcMain.on("ask-typed-question", (_event, question) => {
@@ -1860,6 +2223,17 @@ function refreshTrayMenu() {
         },
       },
       {
+        label: "Show board",
+        type: "checkbox",
+        checked: board ? board.isEnabled() : true,
+        click: (menuItem) => {
+          board?.setEnabled(menuItem.checked);
+          refreshTrayMenu();
+        },
+      },
+      { label: "Play board demo", click: playBoardDemo },
+      { label: "Play diagram demo", click: playDiagramDemo },
+      {
         label: "Model",
         submenu: availableModels.map((availableModel) => ({
           label: availableModel.label,
@@ -1877,6 +2251,8 @@ function refreshTrayMenu() {
         click: () => {
           conversationHistory = [];
           hideCaptionImmediately();
+          board?.reset();
+          board?.hide();
         },
       },
       { type: "separator" },
@@ -1911,6 +2287,12 @@ if (!app.requestSingleInstanceLock()) {
     });
     session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === "media");
 
+    registerCardProtocol();
+    board = createBoardController({
+      settingsFilePath: path.join(app.getPath("userData"), "board.json"),
+      preloadPath: path.join(__dirname, "preload.js"),
+    });
+
     registerIPCHandlers();
     registerAreaSelectionHotkey();
     createAudioEngineWindow();
@@ -1930,6 +2312,18 @@ if (!app.requestSingleInstanceLock()) {
     buddyAnimationInterval = setInterval(stepBuddyAnimation, 16);
     startGlobalPushToTalkHook();
     checkWorkerReachable();
+    // Development aids: SARAS_DEMO_ON_START=1 plays the board demo after launch;
+    // SARAS_TEST_QUESTION runs the end-to-end self-test in test/selfTest.js.
+    if (process.env.SARAS_DEMO_ON_START) setTimeout(process.env.SARAS_DEMO_ON_START === "diagram" ? playDiagramDemo : playBoardDemo, 4000);
+    if (process.env.SARAS_TEST_QUESTION) {
+      const { runSelfTest } = require("../test/selfTest");
+      setTimeout(() => runSelfTest({
+        question: process.env.SARAS_TEST_QUESTION,
+        setInkMode,
+        getOverlayWindows: () => overlayWindows,
+        ask: (question) => sendTranscriptToClaudeWithScreenshot(question),
+      }).catch((error) => console.warn("🧪 Self-test failed:", error)), 4000);
+    }
 
     console.log(`✨ Saras running. Worker: ${configuration.workerBaseURL}, model: ${configuration.model}`);
     console.log("   Hold Ctrl + Alt and talk. Right-click the tray icon for options.");
@@ -1959,8 +2353,10 @@ if (!app.requestSingleInstanceLock()) {
     screen.removeListener("display-removed", refreshDisplayWindows);
     screen.removeListener("display-metrics-changed", refreshDisplayWindows);
     clearTimeout(captionSaveTimer);
+    clearTimeout(inkClearTimer);
     if (captionWindow && !captionWindow.isDestroyed()) captionSettings.bounds = captionWindow.getBounds();
     persistCaptionSettingsNow();
+    board?.shutdown();
     closeAreaSelectionWindows();
     if (selectedAreaChipWindow && !selectedAreaChipWindow.isDestroyed()) selectedAreaChipWindow.destroy();
     selectedAreaChipWindow = null;

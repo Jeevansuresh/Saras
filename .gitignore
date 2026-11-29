@@ -3,3 +3,6 @@ config.json
 worker/node_modules/
 worker/.dev.vars
 worker/.wrangler/
+# Keys belong in worker/.dev.vars; ignore the common misspelling too.
+worker/dev.vars
+board-smoke*.png

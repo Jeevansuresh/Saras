@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <!-- KaTeX writes inline style attributes, hence 'unsafe-inline' for styles only.
+         Visual cards load from the sandboxed saras-card: protocol, nothing else. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; frame-src saras-card:; connect-src 'none'" />
+    <title>Saras board</title>
+    <link rel="stylesheet" href="../node_modules/katex/dist/katex.min.css" />
+    <link rel="stylesheet" href="board.css" />
+  </head>
+  <body>
+    <section id="board" aria-live="polite">
+      <header id="header">
+        <span id="dot" aria-hidden="true"></span>
+        <h1 id="title">Board</h1>
+        <button id="close" type="button" title="Close (Esc)" aria-label="Close board">×</button>
+      </header>
+      <div id="scroll">
+        <ol id="steps"></ol>
+        <div id="cards"></div>
+      </div>
+    </section>
+    <script src="../node_modules/katex/dist/katex.min.js"></script>
+    <script src="board.js"></script>
+  </body>
+</html>

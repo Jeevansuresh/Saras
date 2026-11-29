@@ -15,6 +15,9 @@ const channelsRenderersMaySend = [
   "selection-cancel",
   "annotations-composed",
   "discard-selected-area",
+  "board-close",
+  "ink-stroke",
+  "ink-composed",
 ];
 
 const channelsRenderersMayReceive = [
@@ -22,6 +25,14 @@ const channelsRenderersMayReceive = [
   "caption-show",
   "caption-progress",
   "caption-hide",
+  "caption-formula",
+  "board-reset",
+  "board-step",
+  "board-visual",
+  "board-cue",
+  "ink-mode",
+  "ink-clear",
+  "ink-compose",
   "selection-set-active",
   "compose-annotations",
   "selection-confirm",

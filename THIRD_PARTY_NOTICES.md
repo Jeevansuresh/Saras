@@ -23,3 +23,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## KaTeX
+
+The visual board renders maths with [KaTeX](https://katex.org), installed from npm (`node_modules/katex`) and loaded locally. KaTeX is released under the MIT License, Copyright (c) 2013-2020 Khan Academy and other contributors. The full license text is in `node_modules/katex/LICENSE`.
+
+## three.js
+
+3D visual cards use [three.js](https://threejs.org), installed from npm (`node_modules/three`) and served locally to the card sandbox. three.js is released under the MIT License, Copyright (c) 2010-2023 three.js authors. The full license text is in `node_modules/three/LICENSE`.

@@ -2,15 +2,21 @@
   "name": "saras",
   "productName": "Saras",
   "version": "0.1.0",
-  "description": "Saras: an AI buddy next to your cursor that sees your screen, talks, and points.",
+  "description": "Saras: an AI buddy next to your cursor that sees your screen, talks, points, and explains on a visual board.",
   "main": "src/main.js",
   "private": true,
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "worker": "cd worker && npx wrangler dev --port 8787"
+    "worker": "cd worker && npx wrangler dev --port 8787",
+    "test": "node --test test/replyParser.test.js",
+    "test:board": "electron test/boardSmoke.js",
+    "postinstall": "cd worker && npm install --no-audit --no-fund",
+    "test:visuals": "electron test/visualsSmoke.js"
   },
   "dependencies": {
+    "katex": "^0.16.11",
+    "three": "^0.160.0",
     "uiohook-napi": "^1.5.4"
   },
   "devDependencies": {

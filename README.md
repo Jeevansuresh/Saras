@@ -1,6 +1,6 @@
 # Saras
 
-Saras is an AI buddy for Windows. A blue triangle sits next to your cursor; you ask it a question and it looks at your screen, talks back, and points at things.
+Saras is an AI buddy for Windows. A blue triangle sits next to your cursor; you ask it a question and it looks at your screen, talks back, points at things, and works through maths on a visual board.
 
 Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker holds the API keys, so none are stored in the app.
 
@@ -12,16 +12,71 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 4. The screenshots and your words go to Claude through the Worker's `/chat` route. Claude replies in the same language mix you used.
 5. Saras speaks the reply with Sarvam text-to-speech (`bulbul:v3`). If Sarvam fails, it falls back to the built-in Windows voice.
 6. If Claude adds `[POINT:x,y:label]` to its reply, the buddy flies to that spot and shows the label. This works across monitors.
+7. For maths and step-by-step working, Claude also writes board steps. They show up on the **visual board** one at a time, as Saras says the matching sentence (see below).
 
 Saras only looks at your screen when you ask a question. It doesn't record or watch in the background. Area selection captures only after you confirm with **Done** or **Enter**.
 
-The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Tamil and English replies.
+The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, a **Show board** toggle, **Play board demo**, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Tamil and English replies.
 
 ## Live captions and stopping
 
 Use **Show captions** in the tray to turn the caption bubble on or off. It is enabled by default, reveals reply text as Saras speaks, and fades away shortly after speech ends. Drag the bubble to move it and resize it from its edges; its position, size, and on/off preference are saved in Saras's Electron `userData` folder (`captions.json`), separate from `config.json`.
 
 Press **Esc** while Saras is thinking or speaking to stop the current reply, voice, and pointing. Esc is also used to cancel an active area selection; outside those states, Saras does not register it.
+
+## Draw while you ask
+
+While you hold **Ctrl + Alt**, the mouse draws on the screen. Circle or underline the step you're stuck on while you talk; you don't need to open any menu. When you let go, Saras sends your screenshot plus a copy with your red marks, so "this" and "here" mean what you circled. Your marks stay up during the answer and clear a few seconds after it ends. Mouse clicks while you hold the keys go to the drawing, not the app underneath.
+
+For a sharper, cropped question, **Ask about an area…** (**Ctrl + Alt + Shift + S**) still works as before.
+
+## Visual board
+
+A teacher writes the working on the board and talks over it. Saras does the same, so maths is never read out as "x cubed minus x squared…".
+
+- **Speech and board are separate.** The voice explains the idea in Tamil/English. The working appears as clean maths (KaTeX) on a small board window. Each step is revealed when Saras starts the sentence about it.
+- **Captions show the formula.** While a maths step is being explained, the caption bubble shows that step rendered as a formula above the spoken words.
+- **Diagrams, animations and 3D.** When a picture explains better, Claude adds a card to the board. It can be an animated force diagram (a plane taking off, a ball thrown up, a block on a slope), a graph that draws itself, a labelled diagram, or a 3D model you can drag to rotate (a cone inside a cylinder, vectors, a molecule). The animation changes phase as Saras speaks, so "now lift increases" happens on screen as you hear it.
+- **Screen marks.** Claude can circle, arrow, box or underline things on your real screen (orange-red marks) as it talks about them. They fade after about 9 seconds.
+
+The board is movable, resizable and hidden from screenshots. Close it with **×**, or click it and press **Esc**. Its position, size and the **Show board** preference are saved in Saras's `userData` folder (`board.json`). A new board starts with each new problem. **Clear conversation** also clears the board.
+
+**Play diagram demo** (tray) plays a scripted "how does a plane take off" answer: an animated plane with thrust, drag, lift and weight that changes as Saras talks.
+
+**Play board demo** (tray) streams a scripted answer to ∫ (x³ − x² + x − 1)/(x − 1) dx through the same pipeline. It needs no Claude key; without a Sarvam key it falls back to the Windows voice.
+
+### How Claude's reply is structured
+
+Claude writes tags in between its spoken sentences. Each one is placed right before the sentence that explains it (`src/visuals/replyParser.js`):
+
+| Tag | Shows |
+|---|---|
+| `[BOARD:title]` | Starts a fresh board with that title |
+| `[STEP]latex[/STEP]` | One line of maths, rendered with KaTeX |
+| `[NOTE]text[/NOTE]` | One line of plain text on the board |
+| `[VISUAL:title]html[/VISUAL]` | A sandboxed card: canvas/SVG, the `Saras` drawing helpers, or three.js for 3D |
+| `[CUE]` or `[CUE:name]` | Moves the newest card to its next animation phase as that sentence is spoken |
+| `[MARK:circle,x,y,r:label]`, `[MARK:arrow,x1,y1,x2,y2:label]`, `[MARK:box,x,y,w,h:label]`, `[MARK:underline,x1,y1,x2,y2:label]` | A mark on the real screen (screenshot coordinates, `:screenN` as for pointing) |
+
+Tags are never spoken. While a tag is still streaming in, speech waits until it closes.
+
+### What cards can use
+
+Cards can only use libraries bundled with the app. There is no internet:
+
+- **`Saras` drawing helpers** (`src/visuals/cardlib/saras-draw.js`): a HiDPI canvas (`Saras.stage`), an animation loop with a replay button (`Saras.animate`), force arrows, a plane, car, ball, block, ground, axes and function plots, and `Saras.onCue` for speech cues.
+- **three.js 0.160** for 3D, imported as `import * as THREE from "three"`, with add-ons such as `OrbitControls` from `three/addons/...`.
+- **KaTeX** for formulas.
+
+Card errors are printed in the `npm start` terminal as `🖼️ Board error: ...`.
+
+### Visual card sandbox
+
+Cards are written by the model, so they get no privileges:
+
+- They are served from a private `saras-card://` protocol with a strict Content-Security-Policy. Inline script and style are allowed, and so is the bundled KaTeX. Network (`connect-src 'none'`), external resources, frames and forms are blocked.
+- They're framed with `sandbox="allow-scripts"` (no same-origin), so a card can't read the board page, the preload bridge or storage, and can't open popups.
+- The board window is sandboxed with no Node. It denies new windows and cancels frame navigation to anything outside `file:`/`saras-card:`.
 
 ## Ask about a screen area
 
@@ -43,7 +98,13 @@ SARVAM_API_KEY=sk_...
 - `ANTHROPIC_API_KEY` is required.
 - `SARVAM_API_KEY` (from dashboard.sarvam.ai) powers voice in and out. Without it, use **Ask by typing**, and replies use the Windows voice.
 
-**2. Run the Worker and the app in two terminals:**
+**2. Install once** (this also installs the Worker's dependencies in `worker/`):
+
+```powershell
+npm install
+```
+
+**3. Run the Worker and the app in two terminals.** The Worker must be running, or Saras can't hear, think or speak:
 
 ```powershell
 npm run worker
@@ -77,9 +138,31 @@ npm start
 
 The **Show captions** tray preference is saved separately in `userData/captions.json`; it is not a `config.json` key.
 
+## Tests
+
+```powershell
+npm test
+```
+
+```powershell
+npm run test:board
+```
+
+```powershell
+npm run test:visuals
+```
+
+End-to-end run with the Worker running (puts an integral on screen, circles it with the mouse, asks Claude, speaks, and fills the board):
+
+```powershell
+$env:SARAS_TEST_QUESTION = "இந்த integral எப்படி solve பண்றது?"; npm start
+```
+
+`npm test` checks the reply parser, including that half-streamed tags are never spoken. `npm run test:visuals` checks the animated plane card with speech cues and a three.js 3D card, and saves screenshots. `npm run test:board` opens the real board window, renders the demo, checks the card sandbox (no parent access, no network), and saves `board-smoke.png`.
+
 ## Built with
 
-Electron (Node.js + Chromium) and plain JavaScript, with `uiohook-napi` for the global hotkey. Voice by Sarvam AI, answers by Claude.
+Electron (Node.js + Chromium) and plain JavaScript, with `uiohook-napi` for the global hotkey and KaTeX (bundled, works offline) for maths. Voice by Sarvam AI, answers by Claude.
 
 ## Known limits
 
@@ -87,7 +170,8 @@ Electron (Node.js + Chromium) and plain JavaScript, with `uiohook-napi` for the 
 - **Stop with Esc:** Escape may not be captured while an administrator-level app has focus.
 - **Hiding from screenshots:** keeping Saras's windows out of screenshots needs Windows 10 version 2004 or later.
 - **Recording length:** one push-to-talk question can be up to 29 seconds (Sarvam's limit for instant transcription).
-- **Mixed-DPI monitors:** if you mix monitor scaling (for example 100% and 150%), pointing can drift a little.
+- **Mixed-DPI monitors:** if you mix monitor scaling (for example 100% and 150%), pointing and screen marks can drift a little.
+- **Closing the board with Esc:** Esc is only captured globally while Saras is thinking or speaking (it stops the reply). To close the board with Esc afterwards, click the board first, or use **×**.
 
 ## License notices
 
