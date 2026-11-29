@@ -180,6 +180,8 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
 
   // Until the page has loaded, items are only recorded; did-finish-load replays them.
   let isPageReady = false;
+  // Pre-load the 3D engine in the (hidden) board so the first model starts at once.
+  let wantsPrewarm = false;
 
   function send(channel, payload) {
     if (!isQuitting && isPageReady && boardWindow && !boardWindow.isDestroyed()) {
@@ -272,6 +274,7 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
     });
     contents.on("did-finish-load", () => {
       isPageReady = true;
+      if (wantsPrewarm) send("board-prewarm");
       replayContent();
     });
     boardWindow.once("ready-to-show", () => {
@@ -343,6 +346,14 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
       // Bound replay storage. A new begin clears it; follow-ups preserve it.
       if (content.items.length >= 600) return;
       addItem("board-scene", command);
+    },
+
+    /** Creates the board hidden and loads the 3D scene engine into it ahead of time. */
+    prewarm() {
+      wantsPrewarm = true;
+      if (!settings.showBoard) return;
+      ensureWindow();
+      send("board-prewarm");
     },
 
     /** Tells the newest card to play its next animation phase (not replayed). */

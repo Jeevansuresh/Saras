@@ -36,6 +36,7 @@ const channelsRenderersMayReceive = [
   "board-visual",
   "board-cue",
   "board-scene",
+  "board-prewarm",
   "ink-mode",
   "ink-clear",
   "ink-compose",

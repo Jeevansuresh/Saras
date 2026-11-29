@@ -5,11 +5,12 @@ registerCardSchemePrivileges();app.commandLine.appendSwitch('force_high_performa
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 app.whenReady().then(async()=>{const timeout=setTimeout(()=>app.exit(1),40000);let board;
 try{registerCardProtocol();board=createBoardController({settingsFilePath:path.join(app.getPath('temp'),'saras-scenes-test.json'),preloadPath:path.resolve('src/preload.js')});
+board.prewarm();await wait(4000);
 const t=Date.now();board.sceneCommand({op:'begin',title:'Electronics prototype'});
 board.sceneCommand({op:'part',id:'pcb',shape:'board',size:[8,.15,5.6],color:'#286b42',label:'PCB'});
 const win=BrowserWindow.getAllWindows()[0];let frame;
 for(let i=0;i<100;i++){frame=win.webContents.mainFrame.frames.find(f=>f.url.startsWith('saras-card://scene'));if(frame&&(await frame.executeJavaScript('document.title').catch(()=>false))==='scene-ready:1')break;await wait(100);}
-assert.equal(await frame.executeJavaScript('document.title'),'scene-ready:1');console.log('PASS first component in',Date.now()-t,'ms');
+assert.equal(await frame.executeJavaScript('document.title'),'scene-ready:1');const firstMs=Date.now()-t;assert.ok(firstMs<1500,`first component took ${firstMs} ms after pre-loading`);console.log('PASS first component in',firstMs,'ms after pre-loading');
 for(const c of [
 {op:'part',id:'cpu',shape:'chip',size:[1.7,.2,1.7],position:[0,.25,0],color:'#20242a',label:'CPU'},
 {op:'part',id:'usb',shape:'port',size:[1.4,1.2,1.5],position:[3,.7,1.4],color:'#b8bcc3',metalness:.85,label:'USB'},

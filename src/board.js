@@ -97,28 +97,55 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeBoard();
 });
 
-// A fixed engine consumes streamed data; the model never supplies its executable code.
+// 3D scenes: a fixed engine consumes streamed data; the model never supplies
+// executable code. One scene frame lives for the whole session in its own slot
+// (board resets don't destroy it), so it can be pre-loaded before the first
+// question and reused for every later model without starting again.
+const sceneSlot = document.createElement("div");
+sceneSlot.id = "scene-slot";
+sceneSlot.hidden = true;
+cardsElement.after(sceneSlot);
 let sceneFrame = null;
-let sceneCommands = [];
 let sceneReady = false;
-window.saras.on("board-reset", () => { sceneFrame=null; sceneCommands=[]; sceneReady=false; });
-window.saras.on("board-scene", command => {
-  if (!sceneFrame || !sceneFrame.isConnected) {
-    sceneReady=false;
-    sceneFrame=document.createElement("iframe");
-    sceneFrame.setAttribute("sandbox","allow-scripts");
-    sceneFrame.title="Interactive 3D explanation";
-    sceneFrame.style.cssText="width:100%;height:430px;border:0;border-radius:12px";
-    sceneFrame.src="saras-card://scene/current";
-    cardsElement.append(sceneFrame);
-  }
-  sceneCommands.push(command);
-  if (sceneReady) sceneFrame.contentWindow.postMessage({type:"scene-command",command},"*");
+let pendingSceneCommands = [];
+
+function ensureSceneFrame() {
+  if (sceneFrame && sceneFrame.isConnected) return;
+  sceneReady = false;
+  sceneFrame = document.createElement("iframe");
+  sceneFrame.setAttribute("sandbox", "allow-scripts");
+  sceneFrame.title = "Interactive 3D explanation";
+  sceneFrame.style.cssText = "display:block;width:100%;height:430px;border:0;border-radius:12px";
+  sceneFrame.src = "saras-card://scene/current";
+  sceneSlot.append(sceneFrame);
+}
+
+function postScene(command) {
+  if (sceneReady) sceneFrame.contentWindow.postMessage({ type: "scene-command", command }, "*");
+  else pendingSceneCommands.push(command);
+}
+
+window.saras.on("board-prewarm", () => ensureSceneFrame());
+
+window.saras.on("board-reset", () => {
+  // Keep the frame; just empty it and tuck it away until the next model.
+  sceneSlot.hidden = true;
+  pendingSceneCommands = [];
+  if (sceneFrame && sceneReady) postScene({ op: "clear" });
 });
-window.addEventListener("message", event => {
+
+window.saras.on("board-scene", (command) => {
+  ensureSceneFrame();
+  sceneSlot.hidden = false;
+  postScene(command);
+});
+
+window.addEventListener("message", (event) => {
   if (!sceneFrame || event.source !== sceneFrame.contentWindow) return;
   if (event.data?.type === "scene-ready") {
-    sceneReady=true;
-    for (const command of sceneCommands) sceneFrame.contentWindow.postMessage({type:"scene-command",command},"*");
+    sceneReady = true;
+    const queued = pendingSceneCommands;
+    pendingSceneCommands = [];
+    for (const command of queued) postScene(command);
   }
 });

@@ -2353,6 +2353,7 @@ function refreshTrayMenu() {
         click: (menuItem) => {
           configuration.useVisual3D = menuItem.checked;
           saveConfiguration();
+          if (menuItem.checked) board?.prewarm();
         },
       },
       {
@@ -2430,6 +2431,9 @@ if (!app.requestSingleInstanceLock()) {
       settingsFilePath: path.join(app.getPath("userData"), "board.json"),
       preloadPath: path.join(__dirname, "preload.js"),
     });
+    // Load the 3D engine in the hidden board shortly after start, so the first
+    // model appears as soon as Claude sends it.
+    if (configuration.useVisual3D) setTimeout(() => board?.prewarm(), 2500);
 
     registerIPCHandlers();
     registerAreaSelectionHotkey();
