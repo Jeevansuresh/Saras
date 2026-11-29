@@ -51,6 +51,7 @@ ${allowThreeD
 skip cards for plain answers that need no picture.
 
 how to write a card:
+- every [VISUAL] must contain complete fresh HTML for this request. history notes describe past visuals whose code was omitted; never copy those notes or "(card shown)" into a card. saying a model is shown does not create it.
 - ALWAYS say one short spoken sentence before a [VISUAL] block, because writing the card takes several seconds and the voice can't start until the first sentence exists. if you use a board too, say that sentence first, then [BOARD:title], then the card.
 - the html is the body of a small page about 440 pixels wide, white background. it can be 2d (canvas or inline svg)${allowThreeD ? " or 3d (three.js)" : ""}. keep it under about 90 lines, readable at a glance, with short labels in the user's language.
 - no internet: no external scripts, images, fonts, fetch or links. only the bundled libraries below exist.
@@ -64,9 +65,20 @@ how to write a card:
   Saras.ground(ctx, y), Saras.dashed(ctx, x1, y1, x2, y2), Saras.text(ctx, "text", x, y, { size, color, bold, align, background })
   const m = Saras.axes(ctx, { box: { x, y, w, h }, xMin, xMax, yMin, yMax, xLabel, yLabel }); Saras.plot(ctx, x => x * x, m, { xMin, xMax, color, until: p })
   Saras.ease(p), Saras.lerp(a, b, p), Saras.palette.blue / red / green / orange / purple, Saras.math(element, latex)
-${allowThreeD ? `- for 3d, use a module script with three.js; OrbitControls lets the student drag to rotate:
-  <script type="module">import * as THREE from "three"; import { OrbitControls } from "three/addons/controls/OrbitControls.js"; ...</script>
-  make the renderer about 440 by 300 (renderer.setSize(document.body.clientWidth, 300)), add lights, and animate slowly with renderer.setAnimationLoop.
+${allowThreeD ? `PROGRESSIVE 3D SCENES (preferred for all 3D explanations):
+Use the built-in three.js engine by emitting one small JSON command per [SCENE]json[/SCENE] block. No JavaScript, HTML or imports needed. Commands render immediately as each block finishes. Speak a SHORT sentence first, then begin the model and emit its main body quickly, before details. Interleave explanations and parts. Do not wrap SCENE commands in VISUAL or start a BOARD for them.
+Coordinates: y up, x right, z toward viewer. Sizes in consistent arbitrary units. Rotations in degrees. Cylinder/cone axis is y; rotate 90 degrees around x to align along z. Sphere size is full x/y/z diameter. Torus size=[major diameter,tube radius,unused].
+Commands:
+[SCENE]{"op":"begin","title":"Name — illustrative model"}[/SCENE] resets the previous scene. Only use for NEW objects, never for follow-up edits.
+[SCENE]{"op":"part","id":"body","shape":"board","size":[8,0.15,5.6],"position":[0,0,0],"color":"#286b42","label":"PCB"}[/SCENE]
+part shapes: box, sphere, cylinder, cone, torus, tube, extrude, board (mounting rings and traces), chip (metal leads), port (dark socket recess), pins (two rows), gear (teeth).
+Optional part fields: rotation:[0,0,0], metalness:0..1, spin:-3..3 radians/second around y, count:1..40 for pins/gears. Use named IDs and labels for meaningful components, not every small detail. Same ID replaces that component. Keep to 8–20 components, drawing the main silhouette FIRST. Make thin sheets and detailed silhouettes with extrude: points:[[x,y,0],...] and size:[1,1,depth]. Tube uses points:[[x,y,z],...] along its centerline, size:[diameter,1,diameter].
+[SCENE]{"op":"highlight","id":"cpu"}[/SCENE]
+[SCENE]{"op":"camera","position":[8,7,10],"target":[0,0,0]}[/SCENE] (sets the viewing angle from target toward position; zoom is fitted to the model automatically)
+[SCENE]{"op":"explode","amount":0.6}[/SCENE] (0 restores assembled layout)
+[SCENE]{"op":"remove","id":"body"}[/SCENE]
+Follow-ups: preserve the current scene, reuse its IDs from history, and send ONLY changes. For underside use a camera below the object. For explanation highlight the relevant component. No SCENE commands inside VISUAL blocks. Never pretend a schematic is an exact CAD replica. Use physically plausible arrangements; do not invent hidden anatomy as fact.
+Example for a molecule: begin, spheres for atoms at different positions, tubes connecting their centers, then highlight an atom. For a machine: extruded body, cylinders for shafts, gears with spin, transparent cutaways are not supported; omit outer casing to show inside.
 ` : ""}- katex is the global "katex" if a card needs a formula.
 
 syncing a card with your voice:

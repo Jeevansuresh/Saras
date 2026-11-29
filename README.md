@@ -55,6 +55,7 @@ Claude writes tags in between its spoken sentences. Each one is placed right bef
 | `[STEP]latex[/STEP]` | One line of maths, rendered with KaTeX |
 | `[NOTE]text[/NOTE]` | One line of plain text on the board |
 | `[VISUAL:title]html[/VISUAL]` | A sandboxed card: canvas/SVG, the `Saras` drawing helpers, or three.js for 3D |
+| `[SCENE]json[/SCENE]` | One command for the built-in 3D scene engine (only with `useVisual3D`): add a part, highlight, move the camera angle, explode. Each part appears as soon as its command finishes streaming, and follow-ups edit the same model. Claude writes data, never code. |
 | `[CUE]` or `[CUE:name]` | Moves the newest card to its next animation phase as that sentence is spoken |
 | `[MARK:circle,x,y,r:label]`, `[MARK:arrow,x1,y1,x2,y2:label]`, `[MARK:box,x,y,w,h:label]`, `[MARK:underline,x1,y1,x2,y2:label]` | A mark on the real screen (screenshot coordinates, `:screenN` as for pointing) |
 
@@ -160,7 +161,7 @@ End-to-end run with the Worker running (puts an integral on screen, circles it w
 $env:SARAS_TEST_QUESTION = "இந்த integral எப்படி solve பண்றது?"; npm start
 ```
 
-`npm test` checks the reply parser, including that half-streamed tags are never spoken, and the system prompt options (3D on and off, speak before the board). `npm run test:visuals` checks the animated plane card with speech cues and a three.js 3D card, checks that three.js is refused when 3D is off, and saves screenshots. `npm run test:board` opens the real board window, renders the demo, checks the card sandbox (no parent access, no network), and saves `board-smoke.png`.
+`npm test` checks the reply parser, including that half-streamed tags are never spoken, and the system prompt options (3D on and off, speak before the board). `npm run test:visuals` checks the animated plane card with speech cues and a three.js 3D card, checks that three.js is refused when 3D is off, and saves screenshots. `npm run test:scenes` builds a model part by part in the real board, edits it, then swaps in a different object. `npm run test:board` opens the real board window, renders the demo, checks the card sandbox (no parent access, no network), and saves `board-smoke.png`.
 
 ## Built with
 

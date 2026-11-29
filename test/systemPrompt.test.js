@@ -11,10 +11,10 @@ test("3D is off by default: no three.js instructions", () => {
   assert.equal(buildSystemPrompt({ allowThreeD: false }), prompt);
 });
 
-test("allowThreeD adds the three.js card instructions", () => {
+test("allowThreeD adds progressive scene instructions", () => {
   const prompt = buildSystemPrompt({ allowThreeD: true });
-  assert.ok(prompt.includes('import * as THREE from "three"'));
-  assert.ok(prompt.includes("OrbitControls"));
+  assert.ok(prompt.includes("[SCENE]"));
+  assert.ok(prompt.includes("reuse its IDs"));
   assert.ok(prompt.includes("or 3d (three.js)"));
   assert.ok(!prompt.includes("there is no 3d library"));
 });

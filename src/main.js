@@ -27,6 +27,9 @@ const {
   nativeImage,
   session,
 } = require("electron");
+// Prefer the discrete GPU for board rendering on hybrid laptops.
+app.commandLine.appendSwitch("force_high_performance_gpu");
+
 const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
@@ -954,7 +957,7 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
   const messages = [];
   for (const exchange of conversationHistory) {
     messages.push({ role: "user", content: exchange.userTranscript });
-    messages.push({ role: "assistant", content: exchange.assistantResponse });
+    messages.push({ role: "assistant", content: compactReplyForHistory(exchange.assistantResponse) });
   }
   messages.push({ role: "user", content: currentUserContentBlocks });
 
@@ -1545,7 +1548,7 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
   function takeNewVisualEvents(events) {
     for (const event of events.slice(handledEventCount)) {
       // A new board can open straight away (it shows only a title); steps wait for the voice.
-      if (event.type === "board" && pendingVisualEvents.length === 0) onVisualEvent(event);
+      if (event.type === "scene" || (event.type === "board" && pendingVisualEvents.length === 0)) onVisualEvent(event);
       else pendingVisualEvents.push(event);
     }
     handledEventCount = events.length;
@@ -1743,7 +1746,12 @@ function handleVisualEvent(turn, event) {
       turn.hasBoard = true;
     }
   };
-  if (event.type === "board") {
+  if (event.type === "scene") {
+    if (configuration.useVisual3D) {
+      board.sceneCommand(event.command);
+      turn.hasBoard = true;
+    }
+  } else if (event.type === "board") {
     // A title that comes after this answer already put something on the board
     // only renames it; clearing would wipe a card or steps from seconds ago.
     if (turn.hasBoard) board.setTitle(event.title);
@@ -2311,6 +2319,9 @@ if (!app.requestSingleInstanceLock()) {
   app.setName("Saras");
   app.setAppUserModelId("com.saras.desktop");
   app.whenReady().then(() => {
+    app.getGPUInfo("complete").then((info) => {
+      console.log("GPU diagnostics:", JSON.stringify({ devices: info.gpuDevice, renderer: info.auxAttributes?.glRenderer, features: app.getGPUFeatureStatus() }));
+    }).catch((error) => console.warn("GPU diagnostics unavailable:", error.message));
     // Allow the hidden audio window to use the microphone.
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
       callback(permission === "media");

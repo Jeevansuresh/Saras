@@ -1,3 +1,4 @@
+const { validateSceneCommand } = require("./sceneProtocol");
 //
 //  replyParser.js — splits a (possibly still streaming) Claude reply into the
 //  part Saras speaks and the visual events that go on the board or screen.
@@ -19,8 +20,8 @@
 //  which is what lets the speaker reveal it when that sentence is heard.
 //
 
-const blockTagNames = ["STEP", "NOTE", "VISUAL"];
-const knownTagOpeners = ["[BOARD]", "[BOARD:", "[STEP]", "[NOTE]", "[VISUAL]", "[VISUAL:", "[MARK:", "[POINT:", "[CUE]", "[CUE:"];
+const blockTagNames = ["STEP", "NOTE", "VISUAL", "SCENE"];
+const knownTagOpeners = ["[SCENE]","[BOARD]", "[BOARD:", "[STEP]", "[NOTE]", "[VISUAL]", "[VISUAL:", "[MARK:", "[POINT:", "[CUE]", "[CUE:"];
 const markKinds = new Set(["circle", "arrow", "box", "highlight", "underline"]);
 
 /** True when `fragment` (text starting at "[") is, or may still become, a known tag. */
@@ -107,9 +108,15 @@ function parseReply(text, { final = false } = {}) {
       const bodyEnd = closerIndex === -1 ? text.length : closerIndex;
       const body = text.slice(openerEnd + 1, bodyEnd).trim();
       if (body) {
-        if (tagName === "STEP") events.push({ type: "step", kind: "math", content: body, offset });
+        if (tagName === "SCENE") {
+          try { const command = validateSceneCommand(JSON.parse(body));
+            if (command && closerIndex !== -1) events.push({type:"scene", command, offset});
+          } catch { /* Incomplete or invalid commands never execute. */ }
+        }
+        else if (tagName === "STEP") events.push({ type: "step", kind: "math", content: body, offset });
         else if (tagName === "NOTE") events.push({ type: "step", kind: "text", content: body, offset });
-        else events.push({ type: "visual", title: tagArgument, html: body, offset });
+        else if (isRenderableVisual(body)) events.push({ type: "visual", title: tagArgument, html: body, offset });
+        else events.push({ type: "step", kind: "text", content: "The diagram was not generated. Please ask Saras to redraw it.", offset });
       }
       cursor = closerIndex === -1 ? text.length : closerIndex + closer.length;
       continue;
@@ -131,13 +138,22 @@ function parseReply(text, { final = false } = {}) {
   return { speakable, events, pointTag, isComplete: true };
 }
 
-/**
- * The reply as it should be remembered in conversation history: tags kept so
- * Claude sees what it drew, but visual card HTML left out to save tokens.
+/** Reject plain-text placeholders, including the old compacted-history marker.
+ * This checks content, not whether generated JavaScript will execute correctly.
  */
-function compactReplyForHistory(text) {
-  return text.replace(/\[VISUAL(:[^\]]*)?\][\s\S]*?(\[\/VISUAL\]|$)/g, (_match, title = "") =>
-    `[VISUAL${title}](card shown)[/VISUAL]`);
+function isRenderableVisual(html) {
+  const body = String(html || "").replace(/<!--[\s\S]*?-->/g, "").trim();
+  const visibleText = body.replace(/<[^>]*>/g, "").trim();
+  if (/^\(?\s*card shown\s*\)?[.!]?$/i.test(visibleText)) return false;
+  return /<(?:svg|canvas|script|div|section|table|img|p|h[1-6])(?:\s|>)/i.test(body);
 }
 
-module.exports = { parseReply, parseMarkTag, compactReplyForHistory };
+/** Keep context without presenting omitted HTML as an example to reproduce. */
+function compactReplyForHistory(text) {
+  return text.replace(/\[VISUAL(:[^\]]*)?\][\s\S]*?(\[\/VISUAL\]|$)/g, (_match, title = "") => {
+    const label = title.slice(1).replace(/[<>\[\]\r\n]/g, " ");
+    return `(Visual history: ${label || "untitled"}. HTML omitted from history; generate complete fresh HTML if requested again.)`;
+  });
+}
+
+module.exports = { parseReply, parseMarkTag, compactReplyForHistory, isRenderableVisual };

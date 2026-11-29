@@ -96,3 +96,29 @@ document.getElementById("close").addEventListener("click", closeBoard);
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeBoard();
 });
+
+// A fixed engine consumes streamed data; the model never supplies its executable code.
+let sceneFrame = null;
+let sceneCommands = [];
+let sceneReady = false;
+window.saras.on("board-reset", () => { sceneFrame=null; sceneCommands=[]; sceneReady=false; });
+window.saras.on("board-scene", command => {
+  if (!sceneFrame || !sceneFrame.isConnected) {
+    sceneReady=false;
+    sceneFrame=document.createElement("iframe");
+    sceneFrame.setAttribute("sandbox","allow-scripts");
+    sceneFrame.title="Interactive 3D explanation";
+    sceneFrame.style.cssText="width:100%;height:430px;border:0;border-radius:12px";
+    sceneFrame.src="saras-card://scene/current";
+    cardsElement.append(sceneFrame);
+  }
+  sceneCommands.push(command);
+  if (sceneReady) sceneFrame.contentWindow.postMessage({type:"scene-command",command},"*");
+});
+window.addEventListener("message", event => {
+  if (!sceneFrame || event.source !== sceneFrame.contentWindow) return;
+  if (event.data?.type === "scene-ready") {
+    sceneReady=true;
+    for (const command of sceneCommands) sceneFrame.contentWindow.postMessage({type:"scene-command",command},"*");
+  }
+});

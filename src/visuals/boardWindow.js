@@ -20,6 +20,7 @@
 const { BrowserWindow, protocol, screen } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const { validateSceneCommand } = require("./sceneProtocol");
 
 const cardScheme = "saras-card";
 const nodeModulesDirectory = path.join(__dirname, "..", "..", "node_modules");
@@ -110,6 +111,10 @@ function textResponse(body, status = 200, contentType = "text/plain; charset=utf
 function registerCardProtocol({ isThreeDAllowed = () => true } = {}) {
   protocol.handle(cardScheme, (request) => {
     const url = new URL(request.url);
+    if (url.hostname === "scene") {
+      if (!isThreeDAllowed()) return textResponse("3D disabled", 403);
+      return textResponse(cardDocument('<script type="module" src="saras-card://lib/saras/scene-engine.js"></script>'),200,"text/html; charset=utf-8");
+    }
     if (url.hostname === "card") {
       const html = storedCards.get(url.pathname.replace(/^\//, ""));
       return html === undefined ? textResponse("Not found", 404) : textResponse(cardDocument(html), 200, "text/html; charset=utf-8");
@@ -326,6 +331,18 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
 
     addVisual(html, title = "") {
       addItem("board-visual", { url: storeCard(html), title });
+    },
+
+    sceneCommand(input) {
+      const command = validateSceneCommand(input);
+      if (!command) return;
+      if (command.op === "begin") {
+        content = {title:command.title, items:[]};
+        send("board-reset", {title:command.title});
+      }
+      // Bound replay storage. A new begin clears it; follow-ups preserve it.
+      if (content.items.length >= 600) return;
+      addItem("board-scene", command);
     },
 
     /** Tells the newest card to play its next animation phase (not replayed). */

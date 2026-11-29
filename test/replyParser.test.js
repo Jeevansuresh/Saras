@@ -76,5 +76,34 @@ test("an unclosed block at the end of a finished reply is still shown", () => {
 
 test("history keeps tags but drops card HTML", () => {
   const compact = compactReplyForHistory("see. [VISUAL:Graph]<div>big</div>[/VISUAL] [STEP]x[/STEP]");
-  assert.equal(compact, "see. [VISUAL:Graph](card shown)[/VISUAL] [STEP]x[/STEP]");
+  assert.equal(compact, "see. (Visual history: Graph. HTML omitted from history; generate complete fresh HTML if requested again.) [STEP]x[/STEP]");
+});
+
+
+test("legacy placeholder cards never render or leak into speech", () => {
+  for (const body of ["(card shown)", "<p>(card shown)</p>", "<!-- omitted --> (card shown)", "here is the diagram"]) {
+    const reply = `Look here. [VISUAL:Pi]${body}[/VISUAL] Next sentence.`;
+    for (let n = 1; n <= reply.length; n++) {
+      const parsed = parseReply(reply.slice(0, n));
+      assert.ok(!parsed.events.some(e => e.type === "visual"));
+      assert.ok(!parsed.speakable.includes("card shown"));
+    }
+    const parsed = parseReply(reply, { final: true });
+    assert.equal(parsed.events[0].kind, "text");
+    assert.match(parsed.events[0].content, /not generated/);
+  }
+});
+
+test("history compaction removes legacy markers and is idempotent", () => {
+  const compact = compactReplyForHistory("[VISUAL:Pi](card shown)[/VISUAL]");
+  assert.ok(!compact.includes("[VISUAL"));
+  assert.ok(!compact.includes("(card shown)"));
+  assert.equal(compactReplyForHistory(compact), compact);
+});
+
+test("fresh SVG and three.js cards are preserved", () => {
+  for (const html of ['<svg><circle r="5"/></svg>', '<canvas></canvas><script type="module">import * as THREE from "three";</script>']) {
+    const result = parseReply(`[VISUAL:Pi]${html}[/VISUAL]`, { final: true });
+    assert.equal(result.events[0].html, html);
+  }
 });
