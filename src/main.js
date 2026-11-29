@@ -126,7 +126,9 @@ let statusBubbleText = "";
 let statusBubbleClearTimer = null;
 let latestAudioLevel = 0;
 let captionWindow = null;
-let captionSettings = { showCaptions: true, bounds: null };
+let captionSettings = { showCaptions: true, bounds: null, expanded: false, expandedBounds: null };
+/** What the chat window shows: { question, answer, stopped } per turn (display only). */
+let chatLog = [];
 let captionSaveTimer = null;
 let captionSpeechTimer = null;
 let captionHideTimer = null;
@@ -188,9 +190,11 @@ function loadCaptionSettings() {
     return {
       showCaptions: saved.showCaptions !== false,
       bounds: saved.bounds && typeof saved.bounds === "object" ? saved.bounds : null,
+      expanded: saved.expanded === true,
+      expandedBounds: saved.expandedBounds && typeof saved.expandedBounds === "object" ? saved.expandedBounds : null,
     };
   } catch {
-    return { showCaptions: true, bounds: null };
+    return { showCaptions: true, bounds: null, expanded: false, expandedBounds: null };
   }
 }
 
@@ -216,32 +220,55 @@ function sendToCaptionWindow(channel, payload) {
   }
 }
 
-function createCaptionWindow() {
-  if (!captionSettings.showCaptions || isAppQuitting || (captionWindow && !captionWindow.isDestroyed())) return;
-  const saved = captionSettings.bounds;
+// The caption window is either a see-through caption (compact) or an opaque
+// conversation window you can type into (expanded). Each mode keeps its own
+// size and position.
+const captionModeLimits = {
+  compact: { minWidth: 240, minHeight: 80, maxWidth: 760, maxHeight: 520, width: 360, height: 150 },
+  expanded: { minWidth: 340, minHeight: 360, maxWidth: 960, maxHeight: 1200, width: 420, height: 580 },
+};
+
+function captionBoundsFor(expanded) {
+  const limits = captionModeLimits[expanded ? "expanded" : "compact"];
+  const saved = expanded ? captionSettings.expandedBounds : captionSettings.bounds;
   const display = saved && screen.getAllDisplays().find(({ workArea }) =>
     saved.x >= workArea.x && saved.y >= workArea.y &&
     saved.x + saved.width <= workArea.x + workArea.width &&
     saved.y + saved.height <= workArea.y + workArea.height
   );
-  const workArea = (display || screen.getPrimaryDisplay()).workArea;
-  const width = Math.max(240, Math.min(760, saved?.width || 360));
-  const height = Math.max(80, Math.min(520, saved?.height || 150));
-  const bounds = display
+  const workArea = (display || screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea;
+  const width = Math.max(limits.minWidth, Math.min(limits.maxWidth, saved?.width || limits.width, workArea.width));
+  const height = Math.max(limits.minHeight, Math.min(limits.maxHeight, saved?.height || limits.height, workArea.height));
+  return display
     ? { x: saved.x, y: saved.y, width, height }
     : { x: workArea.x + workArea.width - width - 28, y: workArea.y + workArea.height - height - 40, width, height };
+}
 
+function applyCaptionModeLimits(expanded) {
+  const limits = captionModeLimits[expanded ? "expanded" : "compact"];
+  captionWindow.setMinimumSize(limits.minWidth, limits.minHeight);
+  captionWindow.setMaximumSize(limits.maxWidth, limits.maxHeight);
+}
+
+let isApplyingCaptionMode = false;
+
+function rememberCaptionBounds() {
+  if (isApplyingCaptionMode || !captionWindow || captionWindow.isDestroyed()) return;
+  if (captionSettings.expanded) captionSettings.expandedBounds = captionWindow.getBounds();
+  else captionSettings.bounds = captionWindow.getBounds();
+  saveCaptionSettings();
+}
+
+function createCaptionWindow() {
+  if (!captionSettings.showCaptions || isAppQuitting || (captionWindow && !captionWindow.isDestroyed())) return;
   captionWindow = new BrowserWindow({
-    ...bounds,
-    minWidth: 240,
-    minHeight: 80,
-    maxWidth: 760,
-    maxHeight: 520,
+    ...captionBoundsFor(captionSettings.expanded),
     frame: false,
     transparent: true,
     resizable: true,
     movable: true,
-    focusable: false,
+    // Only the expanded window takes keyboard focus (for typing).
+    focusable: captionSettings.expanded,
     skipTaskbar: true,
     hasShadow: false,
     alwaysOnTop: true,
@@ -254,25 +281,70 @@ function createCaptionWindow() {
       backgroundThrottling: false,
     },
   });
+  applyCaptionModeLimits(captionSettings.expanded);
   captionWindow.setAlwaysOnTop(true, "screen-saver");
   captionWindow.setContentProtection(true);
   captionWindow.loadFile(path.join(__dirname, "caption.html"));
-  captionWindow.on("move", () => {
-    captionSettings.bounds = captionWindow.getBounds();
-    saveCaptionSettings();
-  });
-  captionWindow.on("resize", () => {
-    captionSettings.bounds = captionWindow.getBounds();
-    saveCaptionSettings();
-  });
+  captionWindow.on("move", rememberCaptionBounds);
+  captionWindow.on("resize", rememberCaptionBounds);
   captionWindow.on("closed", () => { captionWindow = null; });
+  captionWindow.webContents.on("did-finish-load", () => {
+    sendToCaptionWindow("caption-mode", { expanded: captionSettings.expanded });
+    sendToCaptionWindow("chat-status", { state: voiceState });
+    sendChatHistory();
+  });
   captionWindow.once("ready-to-show", () => {
     if (!captionWindow || captionWindow.isDestroyed()) return;
-    if (activeCaptionText && captionSettings.showCaptions) {
+    if (captionSettings.expanded) {
+      captionWindow.show();
+      captionWindow.focus();
+    } else if (activeCaptionText && captionSettings.showCaptions) {
       captionWindow.showInactive();
+    }
+    if (activeCaptionText) {
       sendToCaptionWindow("caption-show", { text: activeCaptionText, visibleCharacters: activeCaptionVisibleCharacters });
       if (activeCaptionFormula) sendToCaptionWindow("caption-formula", { latex: activeCaptionFormula });
     }
+  });
+}
+
+/** Switches between the see-through caption and the conversation window. */
+function setCaptionExpanded(expanded) {
+  if (!captionSettings.showCaptions) captionSettings.showCaptions = true;
+  captionSettings.expanded = expanded;
+  saveCaptionSettings();
+  refreshTrayMenu();
+  if (!captionWindow || captionWindow.isDestroyed()) {
+    createCaptionWindow();
+    return;
+  }
+  isApplyingCaptionMode = true;
+  captionWindow.setFocusable(expanded);
+  applyCaptionModeLimits(expanded);
+  captionWindow.setBounds(captionBoundsFor(expanded));
+  isApplyingCaptionMode = false;
+  sendToCaptionWindow("caption-mode", { expanded });
+  if (expanded) {
+    sendToCaptionWindow("chat-status", { state: voiceState });
+    sendChatHistory();
+    captionWindow.show();
+    captionWindow.focus();
+  } else if (!activeCaptionText) {
+    captionWindow.hide();
+  }
+}
+
+function sendChatHistory() {
+  sendToCaptionWindow("chat-history", {
+    // The turn that just finished speaking may not have filed its final text
+    // yet; show the caption text until it does.
+    // While Saras is still answering, that turn is drawn live, not from here.
+    entries: chatLog.filter((entry) => !(entry === activeTurn?.chatEntry &&
+      (voiceState === "processing" || voiceState === "responding"))).map((entry) => ({
+      question: entry.question,
+      answer: entry.answer || (entry === activeTurn?.chatEntry ? activeCaptionText : ""),
+      stopped: entry.stopped,
+    })),
   });
 }
 
@@ -566,6 +638,8 @@ function scheduleTransientHideIfNeeded() {
 
 function setVoiceState(newVoiceState) {
   voiceState = newVoiceState;
+  sendToCaptionWindow("chat-status", { state: voiceState });
+  if (voiceState === "idle" || voiceState === "listening") sendChatHistory();
   // Keep the user's drawing up during the answer, then clear it.
   if (voiceState === "idle" && inkStrokes.length) {
     clearTimeout(inkClearTimer);
@@ -623,6 +697,11 @@ function cancelCurrentReply() {
   } else if (!turn.isScripted) {
     conversationHistory.push({ userTranscript: turn.userTranscript, assistantResponse: "" });
     if (conversationHistory.length > 10) conversationHistory = conversationHistory.slice(-10);
+  }
+  // Keep what the user already heard of the interrupted answer.
+  if (turn.chatEntry && !turn.chatEntry.answer) {
+    turn.chatEntry.answer = activeCaptionText.slice(0, activeCaptionVisibleCharacters).trim();
+    turn.chatEntry.stopped = true;
   }
   activeTurn = null;
   stopAllSpeech();
@@ -1958,8 +2037,12 @@ async function sendTranscriptToClaudeWithScreenshot(transcript, { scriptedRespon
     isSelectedArea: false,
     hasBoard: false,
     isScripted: Boolean(scriptedResponse),
+    chatEntry: { question: transcript, answer: "", stopped: false },
   };
   activeTurn = turn;
+  chatLog.push(turn.chatEntry);
+  if (chatLog.length > 40) chatLog = chatLog.slice(-40);
+  sendToCaptionWindow("chat-question", { text: transcript });
 
   showOverlays();
   setVoiceState("processing");
@@ -2025,6 +2108,8 @@ async function sendTranscriptToClaudeWithScreenshot(transcript, { scriptedRespon
       }
     }
 
+    turn.chatEntry.answer = spokenText.trim();
+    sendChatHistory();
     console.log(`🤖 Saras: ${spokenText}`);
     const boardEventCount = parsedReply.events.filter((event) => event.type !== "mark").length;
     if (boardEventCount) console.log(`🧮 Board: ${boardEventCount} item(s)`);
@@ -2093,6 +2178,12 @@ function registerIPCHandlers() {
     if (!Array.isArray(points) || points.length < 2 || points.length > 5000) return;
     const cleanPoints = points.filter((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)).map(({ x, y }) => ({ x, y }));
     if (cleanPoints.length >= 2) inkStrokes.push(cleanPoints);
+  });
+
+  ipcMain.on("caption-set-expanded", (event, expanded) => {
+    if (captionWindow && !captionWindow.isDestroyed() && event.sender === captionWindow.webContents) {
+      setCaptionExpanded(Boolean(expanded));
+    }
   });
 
   ipcMain.on("board-close", (event) => {
@@ -2227,6 +2318,10 @@ function refreshTrayMenu() {
         },
       },
       {
+        label: "Open chat window",
+        click: () => setCaptionExpanded(true),
+      },
+      {
         label: "Show captions",
         type: "checkbox",
         checked: captionSettings.showCaptions,
@@ -2288,6 +2383,8 @@ function refreshTrayMenu() {
         label: "Clear conversation",
         click: () => {
           conversationHistory = [];
+          chatLog = [];
+          sendChatHistory();
           hideCaptionImmediately();
           board?.reset();
           board?.hide();

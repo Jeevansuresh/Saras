@@ -16,11 +16,13 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 
 Saras only looks at your screen when you ask a question. It doesn't record or watch in the background. Area selection captures only after you confirm with **Done** or **Enter**.
 
-The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, a **Show board** toggle, **Play board demo**, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Tamil and English replies.
+The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, **Open chat window**, a **Show board** toggle, **Play board demo**, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Tamil and English replies.
 
 ## Live captions and stopping
 
 Use **Show captions** in the tray to turn the caption bubble on or off. It is enabled by default, reveals reply text as Saras speaks, and fades away shortly after speech ends. Drag the bubble to move it and resize it from its edges; its position, size, and on/off preference are saved in Saras's Electron `userData` folder (`captions.json`), separate from `config.json`.
+
+Hover the caption and click the expand icon (or choose **Open chat window** in the tray) to turn it into a proper chat window. It shows the conversation so far, whether Saras is listening, thinking or speaking, and a box to type follow-up questions (Enter sends, Shift + Enter adds a line). Holding **Ctrl + Alt** still works while the window is open, and pressing it mid-answer stops Saras and starts listening again. An interrupted answer keeps the part you already heard, marked as stopped. Click the collapse icon or press **Esc** to go back to the see-through caption. Each mode remembers its own size and position.
 
 Press **Esc** while Saras is thinking or speaking to stop the current reply, voice, and pointing. Esc is also used to cancel an active area selection; outside those states, Saras does not register it. When the board pops up it takes focus, so once Saras has stopped talking, **Esc** closes the board too.
 

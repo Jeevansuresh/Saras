@@ -3,12 +3,56 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'" />
-    <title>Saras captions</title>
+    <title>Saras</title>
     <link rel="stylesheet" href="../node_modules/katex/dist/katex.min.css" />
     <link rel="stylesheet" href="caption.css" />
   </head>
   <body>
-    <main id="caption" aria-live="polite"><div id="formula" hidden></div><div id="captionText"></div></main>
+    <!-- Compact: the floating caption while Saras talks. -->
+    <section id="compact">
+      <main id="caption" aria-live="polite">
+        <button id="expand" class="icon-button" type="button" title="Open as a window to ask follow-ups" aria-label="Open as a window">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9" /></svg>
+        </button>
+        <div id="formula" hidden></div>
+        <div id="captionText"></div>
+      </main>
+    </section>
+
+    <!-- Expanded: an opaque conversation window you can type into. -->
+    <section id="panel" aria-label="Saras conversation">
+      <header id="titlebar">
+        <div class="brand">
+          <span class="avatar" aria-hidden="true">S</span>
+          <div>
+            <div class="name">Saras</div>
+            <div id="status" class="status" data-state="idle"><span class="dot"></span><span id="statusText">Ready</span></div>
+          </div>
+        </div>
+        <div class="window-buttons">
+          <button id="collapse" class="icon-button" type="button" title="Back to captions" aria-label="Back to captions">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="thread" aria-live="polite">
+        <div id="empty" class="empty">
+          <p class="empty-title">Ask anything about your screen</p>
+          <p>Type below, or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> and talk.</p>
+        </div>
+        <ol id="messages"></ol>
+      </div>
+
+      <form id="composer" autocomplete="off">
+        <textarea id="input" rows="1" placeholder="Ask a follow-up…" aria-label="Ask a follow-up"></textarea>
+        <button id="send" type="submit" title="Send (Enter)" aria-label="Send">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" /></svg>
+        </button>
+      </form>
+      <p class="hint">Enter to send · Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> to talk, even mid-answer</p>
+    </section>
+
     <script src="../node_modules/katex/dist/katex.min.js"></script>
     <script src="caption.js"></script>
   </body>

@@ -16,6 +16,7 @@ const channelsRenderersMaySend = [
   "annotations-composed",
   "discard-selected-area",
   "board-close",
+  "caption-set-expanded",
   "ink-stroke",
   "ink-composed",
 ];
@@ -26,6 +27,10 @@ const channelsRenderersMayReceive = [
   "caption-progress",
   "caption-hide",
   "caption-formula",
+  "caption-mode",
+  "chat-question",
+  "chat-status",
+  "chat-history",
   "board-reset",
   "board-step",
   "board-visual",
