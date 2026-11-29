@@ -12,9 +12,10 @@
   <body>
     <section id="board" aria-live="polite">
       <header id="header">
-        <span id="dot" aria-hidden="true"></span>
         <h1 id="title">Board</h1>
-        <button id="close" type="button" title="Close (Esc)" aria-label="Close board">×</button>
+        <button id="close" type="button" title="Close (Esc)" aria-label="Close board">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
       </header>
       <div id="scroll">
         <ol id="steps"></ol>
