@@ -22,11 +22,11 @@ The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area
 
 Use **Show captions** in the tray to turn the caption bubble on or off. It is enabled by default, reveals reply text as Saras speaks, and fades away shortly after speech ends. Drag the bubble to move it and resize it from its edges; its position, size, and on/off preference are saved in Saras's Electron `userData` folder (`captions.json`), separate from `config.json`.
 
-Press **Esc** while Saras is thinking or speaking to stop the current reply, voice, and pointing. Esc is also used to cancel an active area selection; outside those states, Saras does not register it.
+Press **Esc** while Saras is thinking or speaking to stop the current reply, voice, and pointing. Esc is also used to cancel an active area selection; outside those states, Saras does not register it. When the board pops up it takes focus, so once Saras has stopped talking, **Esc** closes the board too.
 
 ## Draw while you ask
 
-While you hold **Ctrl + Alt**, the mouse draws on the screen. Circle or underline the step you're stuck on while you talk; you don't need to open any menu. When you let go, Saras sends your screenshot plus a copy with your red marks, so "this" and "here" mean what you circled. Your marks stay up during the answer and clear a few seconds after it ends. Mouse clicks while you hold the keys go to the drawing, not the app underneath.
+This is off by default. Turn on **Draw while talking** in the tray (or set `useScreenDrawing` to `true`). Then, while you hold **Ctrl + Alt**, the mouse draws on the screen. Circle or underline the step you're stuck on while you talk; you don't need to open any menu. When you let go, Saras sends your screenshot plus a copy with your red marks, so "this" and "here" mean what you circled. Your marks stay up during the answer and clear a few seconds after it ends. Mouse clicks while you hold the keys go to the drawing, not the app underneath.
 
 For a sharper, cropped question, **Ask about an area…** (**Ctrl + Alt + Shift + S**) still works as before.
 
@@ -36,7 +36,7 @@ A teacher writes the working on the board and talks over it. Saras does the same
 
 - **Speech and board are separate.** The voice explains the idea in Tamil/English. The working appears as clean maths (KaTeX) on a small board window. Each step is revealed when Saras starts the sentence about it.
 - **Captions show the formula.** While a maths step is being explained, the caption bubble shows that step rendered as a formula above the spoken words.
-- **Diagrams, animations and 3D.** When a picture explains better, Claude adds a card to the board. It can be an animated force diagram (a plane taking off, a ball thrown up, a block on a slope), a graph that draws itself, a labelled diagram, or a 3D model you can drag to rotate (a cone inside a cylinder, vectors, a molecule). The animation changes phase as Saras speaks, so "now lift increases" happens on screen as you hear it.
+- **Diagrams, animations and 3D.** When a picture explains better, Claude adds a card to the board. It can be an animated force diagram (a plane taking off, a ball thrown up, a block on a slope), a graph that draws itself, or a labelled diagram. With **3D diagrams** turned on in the tray (`useVisual3D`), it can also be a 3D model you can drag to rotate (a cone inside a cylinder, vectors, a molecule). 3D is off by default because those cards take longer to write, which delays the first spoken word. The animation changes phase as Saras speaks, so "now lift increases" happens on screen as you hear it.
 - **Screen marks.** Claude can circle, arrow, box or underline things on your real screen (orange-red marks) as it talks about them. They fade after about 9 seconds.
 
 The board is movable, resizable and hidden from screenshots. Close it with **×**, or click it and press **Esc**. Its position, size and the **Show board** preference are saved in Saras's `userData` folder (`board.json`). A new board starts with each new problem. **Clear conversation** also clears the board.
@@ -65,7 +65,7 @@ Tags are never spoken. While a tag is still streaming in, speech waits until it 
 Cards can only use libraries bundled with the app. There is no internet:
 
 - **`Saras` drawing helpers** (`src/visuals/cardlib/saras-draw.js`): a HiDPI canvas (`Saras.stage`), an animation loop with a replay button (`Saras.animate`), force arrows, a plane, car, ball, block, ground, axes and function plots, and `Saras.onCue` for speech cues.
-- **three.js 0.160** for 3D, imported as `import * as THREE from "three"`, with add-ons such as `OrbitControls` from `three/addons/...`.
+- **three.js 0.160** for 3D (only when `useVisual3D` is on; otherwise the card protocol refuses to serve it), imported as `import * as THREE from "three"`, with add-ons such as `OrbitControls` from `three/addons/...`.
 - **KaTeX** for formulas.
 
 Card errors are printed in the `npm start` terminal as `🖼️ Board error: ...`.
@@ -128,6 +128,8 @@ npm start
 | `effort` | `low` | Claude's reasoning effort. Low keeps voice replies fast. |
 | `useThinking` | `false` | Let Claude think before answering. Smarter on hard questions, but adds seconds before Saras starts talking. |
 | `showSarasAlways` | `true` | If `false`, the buddy only shows up during a conversation. |
+| `useVisual3D` | `false` | Let Claude draw three.js 3D cards on the board. Slower to start talking. Tray: **3D diagrams**. |
+| `useScreenDrawing` | `false` | Holding **Ctrl + Alt** to talk also turns the mouse into a pen on screen (clicks draw instead of clicking). Tray: **Draw while talking**. |
 | `speechToTextModel` | `saaras:v4` | Sarvam speech-to-text model. |
 | `speechToTextMode` | `codemix` | `codemix` keeps English words in English. Other options: `transcribe`, `translit`, `translate`. |
 | `speechToTextLanguageCode` | `ta-IN` | Use `unknown` to auto-detect the language. |
@@ -158,7 +160,7 @@ End-to-end run with the Worker running (puts an integral on screen, circles it w
 $env:SARAS_TEST_QUESTION = "இந்த integral எப்படி solve பண்றது?"; npm start
 ```
 
-`npm test` checks the reply parser, including that half-streamed tags are never spoken. `npm run test:visuals` checks the animated plane card with speech cues and a three.js 3D card, and saves screenshots. `npm run test:board` opens the real board window, renders the demo, checks the card sandbox (no parent access, no network), and saves `board-smoke.png`.
+`npm test` checks the reply parser, including that half-streamed tags are never spoken, and the system prompt options (3D on and off, speak before the board). `npm run test:visuals` checks the animated plane card with speech cues and a three.js 3D card, checks that three.js is refused when 3D is off, and saves screenshots. `npm run test:board` opens the real board window, renders the demo, checks the card sandbox (no parent access, no network), and saves `board-smoke.png`.
 
 ## Built with
 

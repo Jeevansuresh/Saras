@@ -31,6 +31,14 @@ const cardLibraryDirectories = {
 };
 // Inside three/, only the built library and its add-ons are served.
 const threeServedFolders = [path.join("build") + path.sep, path.join("examples", "jsm") + path.sep];
+
+/** Whether saras-card://lib/<libraryName>/<relativePath> may be served. */
+function isCardLibraryPathAllowed(libraryName, relativePath, { allowThreeD = true } = {}) {
+  if (!Object.hasOwn(cardLibraryDirectories, libraryName)) return false;
+  if (libraryName !== "three") return true;
+  // 3D is opt-in (useVisual3D): when it's off, three.js isn't served at all.
+  return allowThreeD && threeServedFolders.some((folder) => relativePath.startsWith(folder));
+}
 const maximumStoredCards = 24;
 const maximumCardBytes = 200_000;
 
@@ -95,8 +103,11 @@ function textResponse(body, status = 200, contentType = "text/plain; charset=utf
   });
 }
 
-/** Must run after app "ready". */
-function registerCardProtocol() {
+/**
+ * Must run after app "ready".
+ * @param {{ isThreeDAllowed?: () => boolean }} options  checked on every request
+ */
+function registerCardProtocol({ isThreeDAllowed = () => true } = {}) {
   protocol.handle(cardScheme, (request) => {
     const url = new URL(request.url);
     if (url.hostname === "card") {
@@ -110,7 +121,7 @@ function registerCardProtocol() {
       const relativePath = rest.join(path.sep);
       const filePath = path.resolve(libraryDirectory, relativePath);
       if (!filePath.startsWith(libraryDirectory + path.sep)) return textResponse("Forbidden", 403);
-      if (libraryName === "three" && !threeServedFolders.some((folder) => relativePath.startsWith(folder))) {
+      if (!isCardLibraryPathAllowed(libraryName, relativePath, { allowThreeD: isThreeDAllowed() })) {
         return textResponse("Forbidden", 403);
       }
       try {
@@ -260,18 +271,26 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
     });
     boardWindow.once("ready-to-show", () => {
       if (boardWindow && !boardWindow.isDestroyed() && content.items.length) {
-        boardWindow.showInactive();
+        showFocused(boardWindow);
         onVisibilityChange();
       }
     });
     return boardWindow;
   }
 
+  // The board takes focus when it appears, so Esc closes it (board.js) once
+  // Saras has stopped talking. While Saras talks, the global Esc shortcut in
+  // main.js wins and stops the reply instead.
+  function showFocused(window) {
+    window.show();
+    window.focus();
+  }
+
   function show() {
     if (!settings.showBoard) return;
     const window = ensureWindow();
     if (window && isPageReady && !window.isVisible()) {
-      window.showInactive();
+      showFocused(window);
       onVisibilityChange();
     }
   }
@@ -349,4 +368,4 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
   };
 }
 
-module.exports = { registerCardSchemePrivileges, registerCardProtocol, createBoardController, cardScheme };
+module.exports = { registerCardSchemePrivileges, registerCardProtocol, createBoardController, isCardLibraryPathAllowed, cardScheme };

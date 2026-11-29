@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "worker": "cd worker && npx wrangler dev --port 8787",
-    "test": "node --test test/replyParser.test.js",
+    "test": "node --test test/replyParser.test.js test/systemPrompt.test.js",
     "test:board": "electron test/boardSmoke.js",
     "postinstall": "cd worker && npm install --no-audit --no-fund",
     "test:visuals": "electron test/visualsSmoke.js"

@@ -46,7 +46,8 @@ function check(condition, message) {
 
 app.whenReady().then(async () => {
   setTimeout(() => { console.log("FAIL timed out"); app.exit(1); }, 90000);
-  registerCardProtocol();
+  let allowThreeD = true;
+  registerCardProtocol({ isThreeDAllowed: () => allowThreeD });
   const board = createBoardController({
     settingsFilePath: path.join(app.getPath("temp"), "saras-visuals-smoke.json"),
     preloadPath: path.join(__dirname, "..", "src", "preload.js"),
@@ -94,6 +95,14 @@ app.whenReady().then(async () => {
   check(threeOk, "three.js + OrbitControls imported and rendered in the sandboxed card");
   await wait(800);
   fs.writeFileSync(path.join(outputFolder, "cube-3d.png"), (await boardWindow.webContents.capturePage()).toPNG());
+
+  // 3. With 3D turned off (useVisual3D false), the protocol refuses three.js.
+  allowThreeD = false;
+  board.reset("3D off");
+  board.addVisual(cubeCard, "Should not render");
+  await wait(6000);
+  const titlesWhenOff = await Promise.all(frames().map((frame) => withTimeout(frame.executeJavaScript("document.title"), 1500, "")));
+  check(frames().length === 1 && !titlesWhenOff.includes("3d-ok"), "three.js is refused when 3D is off");
 
   console.log(failures ? `${failures} check(s) failed` : "All checks passed");
   board.shutdown();

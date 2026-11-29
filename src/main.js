@@ -31,7 +31,7 @@ const path = require("path");
 const fs = require("fs");
 const { spawn } = require("child_process");
 const { uIOhook, UiohookKey } = require("uiohook-napi");
-const { companionVoiceResponseSystemPrompt } = require("./systemPrompt");
+const { buildSystemPrompt } = require("./systemPrompt");
 const { parsePointingCoordinates } = require("./pointParsing");
 const { parseReply, compactReplyForHistory } = require("./visuals/replyParser");
 const {
@@ -56,6 +56,12 @@ const defaultConfiguration = {
   // Extended thinking adds seconds before the first word; off for voice.
   useThinking: false,
   showSarasAlways: true,
+  // Let Claude write three.js 3D cards on the board. Off by default: 3D cards
+  // take long to write and push back the first spoken word.
+  useVisual3D: false,
+  // Holding Ctrl + Alt to talk also turns the mouse into a pen on screen.
+  // Off by default, because mouse clicks then draw instead of clicking.
+  useScreenDrawing: false,
   // Sarvam speech-to-text: saaras:v4 in codemix mode keeps Tamil words in
   // Tamil script and English words in English ("unknown" = auto-detect).
   speechToTextModel: "saaras:v4",
@@ -956,7 +962,7 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
     model: configuration.model,
     max_tokens: 8000,
     stream: true,
-    system: companionVoiceResponseSystemPrompt,
+    system: buildSystemPrompt({ allowThreeD: configuration.useVisual3D }),
     output_config: { effort: configuration.effort },
     messages,
   };
@@ -1774,10 +1780,12 @@ function handlePushToTalkPressed() {
   showOverlays();
   setVoiceState("listening");
   latestAudioLevel = 0;
-  setInkMode(true);
-  if (inkHintShownCount < 3) {
-    inkHintShownCount += 1;
-    showStatusBubble("talk, and drag the mouse to circle what you mean", 2600);
+  if (configuration.useScreenDrawing) {
+    setInkMode(true);
+    if (inkHintShownCount < 3) {
+      inkHintShownCount += 1;
+      showStatusBubble("talk, and drag the mouse to circle what you mean", 2600);
+    }
   }
 
   sendToAudioEngine("recording-start", { sessionId, liveTranscriptionURL: buildLiveTranscriptionURL() });
@@ -2231,6 +2239,24 @@ function refreshTrayMenu() {
           refreshTrayMenu();
         },
       },
+      {
+        label: "3D diagrams",
+        type: "checkbox",
+        checked: configuration.useVisual3D,
+        click: (menuItem) => {
+          configuration.useVisual3D = menuItem.checked;
+          saveConfiguration();
+        },
+      },
+      {
+        label: "Draw while talking",
+        type: "checkbox",
+        checked: configuration.useScreenDrawing,
+        click: (menuItem) => {
+          configuration.useScreenDrawing = menuItem.checked;
+          saveConfiguration();
+        },
+      },
       { label: "Play board demo", click: playBoardDemo },
       { label: "Play diagram demo", click: playDiagramDemo },
       {
@@ -2287,7 +2313,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === "media");
 
-    registerCardProtocol();
+    registerCardProtocol({ isThreeDAllowed: () => configuration.useVisual3D });
     board = createBoardController({
       settingsFilePath: path.join(app.getPath("userData"), "board.json"),
       preloadPath: path.join(__dirname, "preload.js"),
