@@ -19,17 +19,21 @@
 (function () {
   "use strict";
 
+  // Saras palette: navy ink on warm paper, clear strokes, light tints, marigold accent.
   const palette = {
-    ink: "#0f172a", muted: "#64748b", grid: "#e2e8f0",
-    blue: "#2563eb", red: "#dc2626", green: "#16a34a", orange: "#ea580c", purple: "#7c3aed", yellow: "#ca8a04",
+    ink: "#1f2430", muted: "#8a8f99", grid: "rgba(70,58,36,0.16)", paper: "#fffdf9",
+    blue: "#3d6fd9", red: "#e05a47", green: "#2f9e6a", orange: "#ef8a2b", purple: "#7a5fd6", yellow: "#f09a1a", marigold: "#f09a1a",
+    fill: { blue: "#e8effc", red: "#fdebe7", green: "#e5f5ec", orange: "#fdeedd", purple: "#efeafb", yellow: "#fff3dc", marigold: "#fff3dc", grey: "#f1efea" },
   };
+  const SANS = 'Bahnschrift, "Segoe UI Variable Text", "Segoe UI", "Nirmala UI", sans-serif';
+  const SERIF = '"Sitka Heading", "Sitka Text", Cambria, "Nirmala UI", serif';
   const toRadians = (degrees) => (degrees * Math.PI) / 180;
   const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
   let mainStage = null;
 
   /** A HiDPI canvas as wide as the card. Returns { canvas, ctx, width, height, clear() }. */
-  function stage({ height = 260, width = null, background = "#ffffff", parent = document.body } = {}) {
+  function stage({ height = 260, width = null, background = null, parent = document.body } = {}) {
     const canvas = document.createElement("canvas");
     const cssWidth = width || Math.max(240, Math.floor((parent.clientWidth || document.body.clientWidth || 440)));
     const ratio = window.devicePixelRatio || 1;
@@ -47,8 +51,10 @@
       clear() {
         ctx.save();
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-        ctx.fillStyle = background;
-        ctx.fillRect(0, 0, cssWidth, height);
+        if (background) {
+          ctx.fillStyle = background;
+          ctx.fillRect(0, 0, cssWidth, height);
+        } else ctx.clearRect(0, 0, cssWidth, height);
         ctx.restore();
       },
     };
@@ -67,9 +73,9 @@
     ctx.restore();
   }
 
-  function text(ctx, value, x, y, { color = palette.ink, size = 14, align = "left", baseline = "middle", bold = false, background = null } = {}) {
+  function text(ctx, value, x, y, { color = palette.ink, size = 15, align = "left", baseline = "middle", bold = false, background = null } = {}) {
     withStyle(ctx, {}, () => {
-      ctx.font = `${bold ? 600 : 400} ${size}px "Segoe UI", "Nirmala UI", system-ui, sans-serif`;
+      ctx.font = `${bold ? 600 : 400} ${size}px ${SANS}`;
       ctx.textAlign = align;
       ctx.textBaseline = baseline;
       if (background) {
@@ -83,7 +89,7 @@
     });
   }
 
-  function arrow(ctx, x1, y1, x2, y2, { color = palette.ink, width = 3, label = "", head = 11, dashed = false, labelColor = null } = {}) {
+  function arrow(ctx, x1, y1, x2, y2, { color = palette.ink, width = 1.6, label = "", head = 9, dashed = false, labelColor = null } = {}) {
     const angle = Math.atan2(y2 - y1, x2 - x1);
     const length = Math.hypot(x2 - x1, y2 - y1);
     if (length < 1) return;
@@ -91,22 +97,24 @@
       if (dashed) ctx.setLineDash([7, 6]);
       ctx.beginPath();
       ctx.moveTo(x1, y1);
-      ctx.lineTo(x2 - Math.cos(angle) * head * 0.8, y2 - Math.sin(angle) * head * 0.8);
+      ctx.lineTo(x2 - Math.cos(angle) * 1.5, y2 - Math.sin(angle) * 1.5);
       ctx.stroke();
       ctx.setLineDash([]);
+      // Open chevron head, rounded ends.
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.beginPath();
-      ctx.moveTo(x2, y2);
-      ctx.lineTo(x2 - head * Math.cos(angle - 0.42), y2 - head * Math.sin(angle - 0.42));
-      ctx.lineTo(x2 - head * Math.cos(angle + 0.42), y2 - head * Math.sin(angle + 0.42));
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(x2 - head * Math.cos(angle - 0.5), y2 - head * Math.sin(angle - 0.5));
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2 - head * Math.cos(angle + 0.5), y2 - head * Math.sin(angle + 0.5));
+      ctx.stroke();
     });
     if (label) {
       // Put the label just past the arrow head, nudged away from the line,
       // then keep the whole label inside the canvas.
-      const size = 13;
+      const size = 15;
       ctx.save();
-      ctx.font = `600 ${size}px "Segoe UI", "Nirmala UI", system-ui, sans-serif`;
+      ctx.font = `400 ${size}px ${SANS}`;
       const labelWidth = ctx.measureText(label).width;
       ctx.restore();
       const canvasWidth = ctx.canvas.clientWidth || ctx.canvas.width;
@@ -117,7 +125,7 @@
       if (Math.cos(angle) < -0.3) labelX -= labelWidth;
       labelX = clamp(labelX, 6, canvasWidth - labelWidth - 6);
       labelY = clamp(labelY, size / 2 + 5, canvasHeight - size / 2 - 5);
-      text(ctx, label, labelX, labelY, { color: labelColor || color, size, bold: true, align: "left", background: "rgba(255,255,255,0.85)" });
+      text(ctx, label, labelX, labelY, { color: labelColor || palette.ink, size, align: "left" });
     }
   }
 
@@ -155,13 +163,57 @@
     });
   }
 
-  function box(ctx, x, y, width, height, { color = palette.blue, label = "", angle = 0 } = {}) {
-    withStyle(ctx, { fillStyle: color, strokeStyle: palette.ink, lineWidth: 1.5 }, () => {
+  /** Colour name ("blue") or hex: a pastel fill with a matching stroke. */
+  function swatch(color) {
+    if (palette.fill[color]) return { fill: palette.fill[color], stroke: palette[color] || palette.muted };
+    return { fill: color, stroke: palette.ink };
+  }
+
+  function box(ctx, x, y, width, height, { color = "blue", label = "", angle = 0 } = {}) {
+    const { fill, stroke } = swatch(color);
+    withStyle(ctx, { fillStyle: fill, strokeStyle: stroke, lineWidth: 1.5 }, () => {
       ctx.translate(x + width / 2, y + height / 2);
       ctx.rotate(-toRadians(angle));
-      ctx.fillRect(-width / 2, -height / 2, width, height);
-      ctx.strokeRect(-width / 2, -height / 2, width, height);
-      if (label) text(ctx, label, 0, 0, { color: "#fff", bold: true, align: "center" });
+      ctx.beginPath();
+      ctx.roundRect(-width / 2, -height / 2, width, height, Math.min(10, height / 3));
+      ctx.fill();
+      ctx.stroke();
+      if (label) text(ctx, label, 0, 1, { color: palette.ink, size: 16, align: "center" });
+    });
+  }
+
+  /** A labelled block, like a value, a word or a step in a flow: pastel box,
+   *  hand-written text centred in it. Returns its edges for drawing arrows. */
+  function note(ctx, label, x, y, { width = null, height = 40, color = "blue", size = 16 } = {}) {
+    ctx.save();
+    ctx.font = `400 ${size}px ${SANS}`;
+    const w = width || Math.max(56, ctx.measureText(String(label)).width + 32);
+    ctx.restore();
+    box(ctx, x, y, w, height, { color });
+    text(ctx, label, x + w / 2, y + height / 2 + 1, { size, align: "center" });
+    return { x, y, width: w, height, left: x, right: x + w, top: y, bottom: y + height, cx: x + w / 2, cy: y + height / 2 };
+  }
+
+  /** A small numbered circle, like step markers in a notebook. */
+  function badge(ctx, number, x, y, { color = "marigold", radius = 11 } = {}) {
+    withStyle(ctx, { fillStyle: palette[color] || color }, () => {
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    text(ctx, String(number), x, y + 1, { size: radius * 1.15, align: "center", color: "#ffffff", bold: true });
+  }
+
+  /** Dot-grid paper behind a drawing, if a card wants it on its own canvas. */
+  function paper(ctx, width, height, step = 20) {
+    withStyle(ctx, { fillStyle: palette.paper, strokeStyle: palette.grid, lineWidth: 1 }, () => {
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = palette.grid;
+      for (let x = step / 2; x < width; x += step) for (let y = step / 2; y < height; y += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
     });
   }
 
@@ -389,7 +441,7 @@
   }
 
   Object.assign(api, {
-    palette, stage, animate, text, arrow, force, dashed, ground, box, ball, plane, car, axes, plot, math,
+    palette, stage, animate, text, arrow, force, dashed, ground, box, note, badge, paper, ball, plane, car, axes, plot, math,
     ease, lerp, clamp, toRadians, reportHeight: reportHeightSoon,
   });
   window.Saras = api;

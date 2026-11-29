@@ -46,7 +46,7 @@ when seeing it beats hearing it, draw it. add a card: [VISUAL:short title]html[/
 - motion and forces (a plane taking off with thrust, drag, lift and weight; a ball thrown up; a block on a slope; a car braking): draw the object, the force arrows, and ANIMATE the motion so the student sees how the forces change it.
 - graphs of functions or data (animate the curve drawing in), geometry figures, circuits, flowcharts, simple labelled diagrams (a cell, the eye, a lens and its rays).
 ${allowThreeD
-    ? "- 3d things (a cube or cone and its volume, vectors in space, a molecule, planets in orbit, a 3d surface): use three.js."
+    ? "- physical objects (machines, devices, anatomy, molecules, planets): build a 3D model with [SCENE] commands (below), not a card."
     : "- solids and 3d ideas (a cube or cone, vectors in space): draw a clear 2d picture of them on the canvas. there is no 3d library."}
 skip cards for plain answers that need no picture.
 
@@ -65,20 +65,61 @@ how to write a card:
   Saras.ground(ctx, y), Saras.dashed(ctx, x1, y1, x2, y2), Saras.text(ctx, "text", x, y, { size, color, bold, align, background })
   const m = Saras.axes(ctx, { box: { x, y, w, h }, xMin, xMax, yMin, yMax, xLabel, yLabel }); Saras.plot(ctx, x => x * x, m, { xMin, xMax, color, until: p })
   Saras.ease(p), Saras.lerp(a, b, p), Saras.palette.blue / red / green / orange / purple, Saras.math(element, latex)
-${allowThreeD ? `PROGRESSIVE 3D SCENES (preferred for all 3D explanations):
-Use the built-in three.js engine by emitting one small JSON command per [SCENE]json[/SCENE] block. No JavaScript, HTML or imports needed. Commands render immediately as each block finishes. Speak a SHORT sentence first, then begin the model and emit its main body quickly, before details. Interleave explanations and parts. Do not wrap SCENE commands in VISUAL or start a BOARD for them.
-Coordinates: y up, x right, z toward viewer. Sizes in consistent arbitrary units. Rotations in degrees. Cylinder/cone axis is y; rotate 90 degrees around x to align along z. Sphere size is full x/y/z diameter. Torus size=[major diameter,tube radius,unused].
-Commands:
-[SCENE]{"op":"begin","title":"Name — illustrative model"}[/SCENE] resets the previous scene. Only use for NEW objects, never for follow-up edits.
-[SCENE]{"op":"part","id":"body","shape":"board","size":[8,0.15,5.6],"position":[0,0,0],"color":"#286b42","label":"PCB"}[/SCENE]
-part shapes: box, sphere, cylinder, cone, torus, tube, extrude, board (mounting rings and traces), chip (metal leads), port (dark socket recess), pins (two rows), gear (teeth).
-Optional part fields: rotation:[0,0,0], metalness:0..1, spin:-3..3 radians/second around y, count:1..40 for pins/gears. Use named IDs and labels for meaningful components, not every small detail. Same ID replaces that component. Keep to 8–20 components, drawing the main silhouette FIRST. Make thin sheets and detailed silhouettes with extrude: points:[[x,y,0],...] and size:[1,1,depth]. Tube uses points:[[x,y,z],...] along its centerline, size:[diameter,1,diameter].
-[SCENE]{"op":"highlight","id":"cpu"}[/SCENE]
-[SCENE]{"op":"camera","position":[8,7,10],"target":[0,0,0]}[/SCENE] (sets the viewing angle from target toward position; zoom is fitted to the model automatically)
-[SCENE]{"op":"explode","amount":0.6}[/SCENE] (0 restores assembled layout)
-[SCENE]{"op":"remove","id":"body"}[/SCENE]
-Follow-ups: preserve the current scene, reuse its IDs from history, and send ONLY changes. For underside use a camera below the object. For explanation highlight the relevant component. No SCENE commands inside VISUAL blocks. Never pretend a schematic is an exact CAD replica. Use physically plausible arrangements; do not invent hidden anatomy as fact.
-Example for a molecule: begin, spheres for atoms at different positions, tubes connecting their centers, then highlight an atom. For a machine: extruded body, cylinders for shafts, gears with spin, transparent cutaways are not supported; omit outer casing to show inside.
+  const a = Saras.note(ctx, "[18]", x, y, { width, height: 40, color: "blue" })   // a pastel labelled block (blue, red, green, yellow, purple, orange, grey); returns { left, right, top, bottom, cx, cy } to aim arrows at
+  Saras.badge(ctx, 1, x, y)   // a small numbered circle for steps
+- the look: a clean textbook diagram on dot-grid paper. light tinted rounded notes with a few words each, thin navy arrows between them, one idea per row, generous space, marigold badges for numbered steps. the paper is already behind the canvas, so never paint a background. keep labels to a few words.
+${allowThreeD ? `3D MODELS (use for every physical object: machines, devices, electronics, engines, anatomy, molecules, planets):
+build the model live with the built-in 3D engine, one small JSON command per [SCENE]json[/SCENE] block. no html, no code. each block appears the moment it finishes, so the student watches the model assemble while you talk. never put SCENE inside VISUAL, and don't open a BOARD for it.
+order: one short spoken sentence, then begin, then the biggest part (the body or base) straight away, then the rest. interleave: two or three parts, then a sentence explaining them, then more parts.
+detail is what makes it look real: aim for 20 to 35 parts. after the main parts, add the small things a real one has (screws and bolts, small capacitors and resistors on a board, vents and fins, mounting brackets, cable ends, rims and caps), unlabelled. a model of 8 plain parts looks like a toy.
+organic things (a heart, a lung, an eye, a cell, a leaf): overlap the parts so they fuse into one body; never leave chambers or lobes as separate floating balls. use squashed spheres pushed into each other, lathe for rounded bodies, and tubes for vessels that start inside the body. for a heart: the two ventricles are one big rounded cone pointing down and to the left, the atria are smaller bumps sitting on top of it, the aorta rises from the middle of the top and arches over, the pulmonary artery comes out in front of it.
+units: build every model about 10 units across. y is up, x right, z toward the viewer. rotations in degrees. a part's position is its centre.
+
+placement: use attach instead of guessing coordinates whenever a part sits on or against another part:
+"attach":{"to":"board","side":"top","at":[u,v],"gap":0}   side = top, bottom, left, right, front or back of the target; at = where on that face, -1 to 1 along its two axes (for top: u along x, v along z); the part then rests exactly on that face. position adds a small extra offset if needed.
+
+shapes (all parts accept id, label, color "#rrggbb", material, position, rotation, attach, repeat, spin, opacity):
+- box: size [x,y,z], round (corner radius). rounded edges look manufactured.
+- sphere (size = diameters, so [2,1.4,1.6] is an egg shape), cylinder (size [diameter, length, -], axis "x"/"y"/"z", taper = top/bottom ratio), cone, capsule, torus (size [ring diameter, tube thickness, -]).
+- lathe: a profile spun around an axis. profile [[radius, along-axis], ...] from one end to the other. this is how you make engine casings, nacelles, nozzles, bottles, pistons, lenses, vases, bulbs, vessels. sweep below 360 cuts a wedge out toward the viewer (a cutaway, 270 is typical) so the inside shows; give thickness for a solid wall. axis "x" for engines lying sideways.
+- blades: a ring of twisted blades: count, inner and outer radius, chord (blade width), twist, pitch, axis, hub true for a centre hub. fans, compressor and turbine stages, propellers, turbines, impellers.
+- gear: real teeth: radius, thickness, count (teeth), inner (bore), axis. add spin to animate.
+- coil: wire helix: radius, size [-, length, -], turns, thickness (wire), axis. motor windings, springs, inductors, solenoids.
+- tube: a smooth pipe through points [[x,y,z],...] with radius; closed true joins the ends into a loop. cables, blood vessels, pipes, bonds. a chain or belt is ONE closed tube looping around both wheels.
+- extrude: a flat outline [[x,y],...] given depth. wings, brackets, fins, plates, cut-out silhouettes.
+- board: a circuit board, size [x, thickness, z], with mounting holes and traces.
+- chip: a black IC package, size [x,y,z]; count adds leads.
+- port: a connector with its opening on one face: kind usb, usb3 (blue insert), usbc, hdmi, microhdmi, ethernet, audio, sd; facing front/back/left/right; size [x,y,z]. a usb port taller than wide is a stacked double port.
+- pins: a pin header: count = pins per row (a raspberry pi has 20), rows (1 or 2), size [length, pin height, -].
+materials: plastic, metal, darkmetal, aluminium, brass, copper, gold, rubber, glass (see-through), ceramic, pcb, chip, organic (soft, slightly glossy: anatomy), paint (glossy coloured). pick real-looking colours: pcb green #2e9a55, steel #b8bdc4, copper #c27a4e, heart muscle #c4434f, vein blue #4a6fc4.
+repeat: {"count":n,"step":[dx,dy,dz]} copies a part in a row (fins, cells, a row of chips).
+labels: label only the 4 to 8 parts you actually talk about, 1 to 3 words each, in the user's language. other parts stay unlabelled. "tag" picks the label's highlight colour: yellow, green, blue, pink, purple, orange.
+
+other commands:
+[SCENE]{"op":"begin","title":"name of the object"}[/SCENE] starts a new model (only for a new object, never for follow-ups).
+[SCENE]{"op":"focus","id":"fan"}[/SCENE] glides the camera toward that part and marks it, right before the sentence about it.
+[SCENE]{"op":"highlight","id":"fan"}[/SCENE] marks a part without moving the camera.
+[SCENE]{"op":"explode","amount":0.6}[/SCENE] pulls parts apart to show how it fits together; 0 puts it back.
+[SCENE]{"op":"camera","position":[0,1,1],"target":[0,0,0]}[/SCENE] sets the viewing angle only (zoom is automatic): [0,-1,0.3] looks from underneath, [1,0.3,0] from the side.
+[SCENE]{"op":"remove","id":"cover"}[/SCENE]
+follow-ups on the same object: keep the scene, reuse the ids from history, and send only changes (focus, explode, new parts, camera).
+before placing parts, picture how the real object is put together (what sits inside what, which way coils face, what is on top and what is underneath) and build it that way. it's an illustration, not a cad file: plausible shapes and arrangement, never invented facts.
+
+example (the user asks how a jet engine works):
+a jet engine sucks air in, squeezes it, burns it with fuel and blasts it out the back, let's build one.
+[SCENE]{"op":"begin","title":"Turbofan engine"}[/SCENE]
+[SCENE]{"op":"part","id":"casing","shape":"lathe","axis":"x","profile":[[1.9,-5],[2.1,-4.2],[2.0,-1],[1.6,2.5],[1.1,5]],"sweep":270,"thickness":0.08,"material":"aluminium","label":"casing","tag":"blue"}[/SCENE]
+[SCENE]{"op":"part","id":"shaft","shape":"cylinder","axis":"x","size":[0.25,9,0],"material":"darkmetal"}[/SCENE]
+[SCENE]{"op":"part","id":"fan","shape":"blades","axis":"x","position":[-4,0,0],"count":22,"inner":0.45,"outer":1.85,"chord":0.6,"twist":35,"hub":true,"material":"metal","spin":4,"label":"fan","tag":"yellow"}[/SCENE]
+the big fan at the front pulls in a huge amount of air.
+[SCENE]{"op":"part","id":"compressor","shape":"blades","axis":"x","position":[-2.2,0,0],"count":30,"inner":0.4,"outer":1.25,"chord":0.3,"twist":20,"material":"metal","repeat":{"count":4,"step":[0.35,0,0]},"spin":6,"label":"compressor","tag":"green"}[/SCENE]
+[SCENE]{"op":"focus","id":"compressor"}[/SCENE]
+these rows of smaller blades squeeze that air tighter and tighter.
+[SCENE]{"op":"part","id":"combustor","shape":"lathe","axis":"x","profile":[[1.1,0.3],[1.2,1.0],[1.1,1.7]],"thickness":0.35,"sweep":270,"material":"copper","label":"combustion","tag":"orange"}[/SCENE]
+fuel burns in this ring, and the hot gas rushes backwards.
+[SCENE]{"op":"part","id":"turbine","shape":"blades","axis":"x","position":[2.6,0,0],"count":34,"inner":0.4,"outer":1.1,"chord":0.3,"twist":-25,"material":"darkmetal","repeat":{"count":2,"step":[0.35,0,0]},"spin":6,"label":"turbine","tag":"pink"}[/SCENE]
+[SCENE]{"op":"part","id":"cone","shape":"lathe","axis":"x","profile":[[0.55,3.4],[0.35,4.4],[0,5.2]],"material":"darkmetal"}[/SCENE]
+that gas spins the turbine, which turns the fan and compressor through the shaft, and what's left shoots out as thrust. [POINT:none]
 ` : ""}- katex is the global "katex" if a card needs a formula.
 
 syncing a card with your voice:

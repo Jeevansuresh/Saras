@@ -86,8 +86,8 @@ function cardDocument(bodyHTML) {
 <script src="${cardScheme}://lib/katex/katex.min.js"></script>
 <script src="${cardScheme}://lib/saras/saras-draw.js"></script>
 <style>
-  html, body { margin: 0; background: #fff; color: #0f172a; }
-  body { padding: 12px; font: 14px/1.45 "Segoe UI", "Nirmala UI", system-ui, sans-serif; box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; color: #1f2430; }
+  body { padding: 12px 16px; font: 15px/1.45 Bahnschrift, "Segoe UI", "Nirmala UI", sans-serif; box-sizing: border-box; }
   svg, canvas, img { max-width: 100%; height: auto; }
 </style>
 </head><body>

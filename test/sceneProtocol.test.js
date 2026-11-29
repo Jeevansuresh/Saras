@@ -9,7 +9,7 @@ for(let i=0;i<=text.length;i++){const r=parseReply(text.slice(0,i));assert.ok(!r
 test('rejects malformed commands and clamps expensive parameters',()=>{
 assert.equal(v({op:'eval',code:'bad'}),null);assert.equal(v({op:'part',id:'bad',shape:'unknown'}),null);
 assert.equal(v({op:'camera',position:[Infinity,0,0]}),null);
-assert.equal(v({op:'part',id:'pins',shape:'pins',count:100000}).count,40);
+assert.equal(v({op:'part',id:'pins',shape:'pins',count:100000}).count,120);
 assert.equal(parseReply('[SCENE]{bad}[/SCENE]').events.length,0);
 assert.equal(parseReply('[SCENE]{"op":"clear"}',{final:true}).events.length,0);
 });
