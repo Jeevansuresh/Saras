@@ -4,8 +4,10 @@
 
 const shapes = new Set([
   "box", "sphere", "cylinder", "cone", "torus", "capsule", "tube", "extrude",
-  "lathe", "blades", "gear", "coil", "board", "chip", "port", "pins",
+  "lathe", "blades", "gear", "coil", "board", "chip", "port", "pins", "flame", "smoke",
 ]);
+const eases = new Set(["linear", "in", "out", "inout"]);
+const loops = new Set(["none", "repeat", "pingpong"]);
 const materials = new Set([
   "plastic", "metal", "darkmetal", "aluminium", "brass", "copper", "gold", "rubber",
   "glass", "ceramic", "pcb", "chip", "organic", "paint",
@@ -43,6 +45,26 @@ function validateSceneCommand(c) {
     case "explode": return finite(c.amount) ? { op: "explode", amount: clamp(c.amount, 0, 3) } : null;
     case "highlight": case "focus": case "remove":
       return isId(c.id) ? { op: c.op, id: c.id } : null;
+    case "animate": {
+      // Moves, rotates (degrees) and/or scales a part or every part in a group
+      // over `duration` seconds, once or looping.
+      const hasMove = vector(c.move), hasRotate = vector(c.rotate), hasScale = finite(c.scale);
+      if (!isId(c.target) || !(hasMove || hasRotate || hasScale)) return null;
+      const a = {
+        op: "animate",
+        target: c.target,
+        duration: number(c.duration, 0.2, 20, 3),
+        delay: number(c.delay, 0, 20, 0),
+        ease: eases.has(c.ease) ? c.ease : "inout",
+        loop: loops.has(c.loop) ? c.loop : "none",
+        follow: c.follow === true,
+      };
+      if (hasMove) a.move = c.move.map((n) => clamp(n, -200, 200));
+      if (hasRotate) a.rotate = c.rotate.map((n) => clamp(n, -3600, 3600));
+      if (hasScale) a.scale = clamp(c.scale, 0.05, 10);
+      if (vector(c.pivot)) a.pivot = c.pivot;
+      return a;
+    }
     case "part": break;
     default: return null;
   }
@@ -84,6 +106,7 @@ function validateSceneCommand(c) {
   if (c.closed === true) r.closed = true;
   if (c.holes === true || c.holes === false) r.holes = c.holes;
   if (portKinds.has(c.kind)) r.kind = c.kind;
+  if (isId(c.group)) r.group = c.group;
   if (sides.has(c.facing)) r.facing = c.facing;
   const profile = points2D(c.profile, 2, 96);
   if (profile) r.profile = profile;

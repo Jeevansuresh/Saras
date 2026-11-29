@@ -58,6 +58,7 @@ Claude writes tags in between its spoken sentences. Each one is placed right bef
 | `[NOTE]text[/NOTE]` | One line of plain text on the board |
 | `[VISUAL:title]html[/VISUAL]` | A sandboxed card: canvas/SVG, the `Saras` drawing helpers, or three.js for 3D |
 | `[SCENE]json[/SCENE]` | One command for the built-in 3D scene engine (only with `useVisual3D`): add a part, highlight, move the camera angle, explode. Each part appears as soon as its command finishes streaming, and follow-ups edit the same model. Claude writes data, never code. |
+| `[SCENE]{"op":"animate",...}[/SCENE]` | Motion for any part or group: move, rotate (about a pivot), scale, once or looping (back and forth or round and round), optional camera follow. Shapes `flame` and `smoke` add exhaust and a smoke trail. A Replay button appears under the scene. |
 | `[CUE]` or `[CUE:name]` | Moves the newest card to its next animation phase as that sentence is spoken |
 | `[MARK:circle,x,y,r:label]`, `[MARK:arrow,x1,y1,x2,y2:label]`, `[MARK:box,x,y,w,h:label]`, `[MARK:underline,x1,y1,x2,y2:label]` | A mark on the real screen (screenshot coordinates, `:screenN` as for pointing) |
 

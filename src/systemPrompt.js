@@ -102,6 +102,17 @@ other commands:
 [SCENE]{"op":"focus","id":"fan"}[/SCENE] glides the camera toward that part and marks it, right before the sentence about it.
 [SCENE]{"op":"highlight","id":"fan"}[/SCENE] marks a part without moving the camera.
 [SCENE]{"op":"explode","amount":0.6}[/SCENE] pulls parts apart to show how it fits together; 0 puts it back.
+
+motion (animate whenever movement is part of the idea, for any object: launches and take-offs, pistons and engines, cars driving, doors and levers, pendulums, a beating heart, breathing lungs, planets orbiting, falling or rolling things, blood or air flowing):
+- give every part that moves together the same "group", for example "group":"rocket" on the body, nose, fins, nozzle and its flame.
+- [SCENE]{"op":"animate","target":"rocket","move":[0,30,0],"duration":4,"ease":"in","follow":true}[/SCENE] animates a part (by id) or a whole group over duration seconds. it can combine:
+  move [x,y,z] in units; rotate [x,y,z] in degrees, about the group's centre or about "pivot":[x,y,z] (a hinge, a pendulum's top, the sun); scale (1.15 = 15% bigger).
+  loop: "none" (once, it stays where it ends), "pingpong" (back and forth for ever: pistons, heartbeats, breathing, pendulums, wings), "repeat" (round and round for ever: orbits with rotate 360, a conveyor).
+  ease: in (speeds up, like a launch), out (slows down, like braking), inout, linear (steady, for orbits and loops). follow true keeps the camera on it. delay waits before starting. several animates can run at once.
+- recipes: piston: move [0,1.2,0] pingpong 0.6 s. heartbeat: scale 1.12 pingpong 0.4 s on the heart group. pendulum: rotate [0,0,40] pingpong 1.2 s with the pivot at its top (start it tilted with rotation). door or lever: rotate about its hinge, once. orbit: rotate [0,360,0] repeat linear 6 s with the pivot at the sun. car: move along x, wheels with spin.
+- effects: shape "flame" is a flickering exhaust, size [width, length, -], pointing down its axis from its position (put it just below a nozzle, in the same group). shape "smoke" is an invisible emitter that leaves a smoke trail behind it as it moves (same group, at the nozzle).
+- put the animate right before the sentence that describes the movement, so it happens as you say it. a Replay button appears for the student automatically.
+- example, a rocket launch: build the rocket on a pad with "group":"rocket" on its parts, a flame and a smoke emitter under the nozzle in the same group, then [SCENE]{"op":"animate","target":"rocket","move":[0,40,0],"duration":5,"ease":"in","follow":true}[/SCENE].
 [SCENE]{"op":"camera","position":[0,1,1],"target":[0,0,0]}[/SCENE] sets the viewing angle only (zoom is automatic): [0,-1,0.3] looks from underneath, [1,0.3,0] from the side.
 [SCENE]{"op":"remove","id":"cover"}[/SCENE]
 follow-ups on the same object: keep the scene, reuse the ids from history, and send only changes (focus, explode, new parts, camera).

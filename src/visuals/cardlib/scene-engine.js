@@ -72,7 +72,13 @@ hint.textContent = "Drag to turn · scroll to zoom · click a part";
 const resetButton = document.createElement("button");
 resetButton.className = "reset";
 resetButton.textContent = "Reset view";
-footer.append(hint, resetButton);
+const replayButton = document.createElement("button");
+replayButton.className = "reset";
+replayButton.textContent = "Replay";
+replayButton.hidden = true;
+const footerButtons = document.createElement("span");
+footerButtons.append(replayButton, resetButton);
+footer.append(hint, footerButtons);
 document.body.append(footer);
 
 const tagPalette = {
@@ -339,6 +345,99 @@ const darkMaterial = () => new THREE.MeshStandardMaterial({ color: 0x17191c, rou
 const goldMaterial = () => makeMaterial({}, { material: "gold" });
 const metalMaterial = () => makeMaterial({}, { material: "metal" });
 
+// ---------- effects ----------
+
+/** A soft round puff, shared by all smoke particles. */
+const puffTexture = (() => {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, "rgba(255,255,255,1)");
+  gradient.addColorStop(0.5, "rgba(255,255,255,0.55)");
+  gradient.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 64, 64);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+})();
+const smokeParticles = [];
+
+/** Axis direction (unit vector) a flame or smoke trail points along. */
+function axisVector(axis, flip = false) {
+  const v = axis === "x" ? new THREE.Vector3(1, 0, 0) : axis === "z" ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+  return flip ? v.negate() : v;
+}
+
+/** Flame: layered glowing cones pointing down its axis (exhaust), flickering. */
+function buildFlame(group, c) {
+  const [x, y] = c.size;
+  const layers = [
+    { color: c.color || "#ff5a1f", radius: x / 2, length: y, opacity: 0.7 },
+    { color: "#ff9a1f", radius: x * 0.34, length: y * 0.74, opacity: 0.85 },
+    { color: "#ffd84a", radius: x * 0.18, length: y * 0.45, opacity: 0.95 },
+  ];
+  for (const layer of layers) {
+    const geometry = new THREE.ConeGeometry(layer.radius, layer.length, 28, 1, true);
+    geometry.rotateX(Math.PI); // point down
+    geometry.translate(0, -layer.length / 2, 0);
+    orient(geometry, c.axis);
+    const material = new THREE.MeshBasicMaterial({
+      // Normal blending: additive glow washes out to white on the light stage.
+      color: layer.color, transparent: true, opacity: layer.opacity, toneMapped: false,
+      depthWrite: false, side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.userData.isEffect = true;
+    group.add(mesh);
+  }
+}
+
+function emitSmoke(holder, now) {
+  const c = holder.userData.command;
+  if (now - (holder.userData.lastPuffAt || 0) < 45) return;
+  holder.userData.lastPuffAt = now;
+  if (smokeParticles.length > 160) {
+    const oldest = smokeParticles.shift();
+    scene.remove(oldest.sprite);
+    oldest.sprite.material.dispose();
+  }
+  const origin = new THREE.Vector3();
+  holder.getWorldPosition(origin);
+  const size = Math.max(0.2, c.size[0]);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: puffTexture, color: c.color || "#d9d6d0", transparent: true, opacity: 0.75, depthWrite: false,
+  }));
+  sprite.position.copy(origin).add(new THREE.Vector3((Math.random() - 0.5) * size * 0.4, 0, (Math.random() - 0.5) * size * 0.4));
+  sprite.scale.setScalar(size * 0.6);
+  scene.add(sprite);
+  const drift = axisVector(c.axis, true).multiplyScalar(size * 0.9)
+    .add(new THREE.Vector3((Math.random() - 0.5) * size, (Math.random() - 0.2) * size * 0.3, (Math.random() - 0.5) * size));
+  smokeParticles.push({ sprite, born: now, life: 2600, drift, size });
+}
+
+function updateSmoke(now, dt) {
+  for (let i = smokeParticles.length - 1; i >= 0; i -= 1) {
+    const particle = smokeParticles[i];
+    const age = (now - particle.born) / particle.life;
+    if (age >= 1) {
+      scene.remove(particle.sprite);
+      particle.sprite.material.dispose();
+      smokeParticles.splice(i, 1);
+      continue;
+    }
+    particle.sprite.position.addScaledVector(particle.drift, dt * (1 - age * 0.7));
+    particle.sprite.scale.setScalar(particle.size * (0.6 + age * 2.4));
+    particle.sprite.material.opacity = 0.75 * (1 - age);
+  }
+}
+
+function clearSmoke() {
+  for (const particle of smokeParticles) { scene.remove(particle.sprite); particle.sprite.material.dispose(); }
+  smokeParticles.length = 0;
+}
+
 /** Direction vector and rotation for a part that "faces" a side. */
 const facingRotation = { front: 0, right: Math.PI / 2, back: Math.PI, left: -Math.PI / 2 };
 
@@ -486,6 +585,12 @@ function buildPart(c) {
       group.add(pins);
       break;
     }
+    case "flame":
+      buildFlame(group, c);
+      break;
+    case "smoke":
+      // An emitter: invisible itself, it leaves puffs behind as it moves.
+      break;
     default:
       addMesh(group, roundedBox(x, y, z, 0.05), material);
   }
@@ -507,7 +612,14 @@ function buildPart(c) {
   inner.rotation.set(...c.rotation.map(deg));
   const holder = new THREE.Group();
   holder.add(inner);
-  holder.userData = { command: c, basePosition: new THREE.Vector3(), appearedAt: performance.now() };
+  holder.userData = {
+    command: c, basePosition: new THREE.Vector3(), appearedAt: performance.now(),
+    isEffect: c.shape === "flame" || c.shape === "smoke",
+    explodeOffset: new THREE.Vector3(),
+    // Animation state, applied on top of the part's place: a move, a rotation
+    // (degrees) and a scale, both about `pivot` (world point).
+    motion: { move: new THREE.Vector3(), rotate: new THREE.Vector3(), scale: 1, pivot: null },
+  };
   return holder;
 }
 
@@ -577,18 +689,131 @@ function placeAll() {
   const box = new THREE.Box3();
   for (const holder of parts.values()) {
     holder.position.copy(holder.userData.basePosition);
-    box.union(meshBox(holder));
+    if (!holder.userData.isEffect) box.union(meshBox(holder));
   }
-  box.getCenter(modelCenter);
+  if (!box.isEmpty()) box.getCenter(modelCenter);
   for (const holder of parts.values()) {
     holder.position.copy(holder.userData.basePosition);
+    holder.userData.explodeOffset.set(0, 0, 0);
     if (explodeShown > 0.001) {
       const center = meshBox(holder).getCenter(new THREE.Vector3());
       const direction = center.sub(modelCenter);
       if (direction.lengthSq() < 1e-6) direction.set(0, 1, 0);
-      holder.position.add(direction.multiplyScalar(explodeShown));
+      holder.userData.explodeOffset.copy(direction.multiplyScalar(explodeShown));
     }
+    applyOffsets(holder);
   }
+}
+
+function applyOffsets(holder) {
+  const { basePosition, explodeOffset, motion, appearedAt } = holder.userData;
+  const position = basePosition.clone().add(explodeOffset);
+  const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(deg(motion.rotate.x), deg(motion.rotate.y), deg(motion.rotate.z)));
+  if (motion.pivot) position.sub(motion.pivot).multiplyScalar(motion.scale).applyQuaternion(quaternion).add(motion.pivot);
+  position.add(motion.move);
+  holder.position.copy(position);
+  holder.quaternion.copy(quaternion);
+  if (!appearedAt) holder.scale.setScalar(motion.scale);
+}
+
+// ---------- motion ----------
+// Any part or group can move, rotate (about its centre or a pivot) and scale,
+// once or in a loop: launches, pistons, hinges, pendulums, heartbeats, orbits.
+
+const motions = [];        // running animations
+const playedMotions = [];  // every animate command this scene, for Replay
+const motionEase = {
+  linear: (t) => t,
+  in: (t) => t * t * t,
+  out: (t) => 1 - Math.pow(1 - t, 3),
+  inout: easeInOut,
+};
+
+function holdersFor(target) {
+  const direct = parts.get(target);
+  if (direct) return [direct];
+  return [...parts.values()].filter((holder) => holder.userData.command.group === target);
+}
+
+function startMotion(c, now = performance.now()) {
+  const holders = holdersFor(c.target);
+  if (!holders.length) return;
+  // Rotation and scale happen about the given pivot, or the group's centre.
+  let pivot = c.pivot ? new THREE.Vector3(...c.pivot) : null;
+  if (!pivot && (c.rotate || c.scale)) {
+    const box = new THREE.Box3();
+    for (const holder of holders) if (!holder.userData.isEffect) box.union(meshBox(holder));
+    pivot = box.isEmpty() ? holders[0].position.clone() : box.getCenter(new THREE.Vector3());
+    pivot.sub(holders[0].userData.motion.move); // pivot in the unmoved frame
+  }
+  for (const holder of holders) if (pivot) holder.userData.motion.pivot = pivot.clone();
+  motions.push({
+    holders,
+    from: holders.map((h) => ({ move: h.userData.motion.move.clone(), rotate: h.userData.motion.rotate.clone(), scale: h.userData.motion.scale })),
+    move: new THREE.Vector3(...(c.move || [0, 0, 0])),
+    rotate: new THREE.Vector3(...(c.rotate || [0, 0, 0])),
+    scale: c.scale ?? 1,
+    start: now + c.delay * 1000,
+    duration: c.duration * 1000,
+    ease: motionEase[c.ease] || easeInOut,
+    loop: c.loop || "none",
+    follow: c.follow,
+    lastCenter: null,
+  });
+  replayButton.hidden = false;
+}
+
+function replayMotions() {
+  motions.length = 0;
+  clearSmoke();
+  for (const holder of parts.values()) {
+    const motion = holder.userData.motion;
+    motion.move.set(0, 0, 0); motion.rotate.set(0, 0, 0); motion.scale = 1; motion.pivot = null;
+    applyOffsets(holder);
+  }
+  autoFit = true;
+  fit();
+  const now = performance.now() + 600; // let the camera settle first
+  for (const c of playedMotions) startMotion(c, now);
+}
+
+function updateMotions(now) {
+  let active = false;
+  for (let i = motions.length - 1; i >= 0; i -= 1) {
+    const m = motions[i];
+    if (now < m.start) { active = true; continue; }
+    const raw = (now - m.start) / m.duration;
+    let phase;
+    if (m.loop === "repeat") phase = raw % 1;
+    else if (m.loop === "pingpong") { const cycle = raw % 2; phase = cycle <= 1 ? cycle : 2 - cycle; }
+    else phase = Math.min(1, raw);
+    const k = m.ease(phase);
+    m.holders.forEach((holder, index) => {
+      const from = m.from[index];
+      const motion = holder.userData.motion;
+      motion.move.copy(from.move).addScaledVector(m.move, k);
+      motion.rotate.copy(from.rotate).addScaledVector(m.rotate, k);
+      motion.scale = from.scale * (1 + (m.scale - 1) * k);
+      applyOffsets(holder);
+    });
+    if (m.follow) {
+      // Keep the moving object in frame: shift the camera with it.
+      const box = new THREE.Box3();
+      for (const holder of m.holders) if (!holder.userData.isEffect) box.union(meshBox(holder));
+      if (!box.isEmpty()) {
+        const center = box.getCenter(new THREE.Vector3());
+        if (m.lastCenter) {
+          const delta = center.clone().sub(m.lastCenter).multiplyScalar(0.85);
+          camera.position.add(delta);
+          controls.target.add(delta);
+        }
+        m.lastCenter = center;
+      }
+    }
+    if (m.loop === "none" && raw >= 1) motions.splice(i, 1);
+    active = true;
+  }
+  return active;
 }
 
 // ---------- camera ----------
@@ -599,7 +824,7 @@ let cameraTween = null;
 
 function fitTarget() {
   const box = new THREE.Box3();
-  for (const holder of parts.values()) box.union(meshBox(holder));
+  for (const holder of parts.values()) if (!holder.userData.isEffect) box.union(meshBox(holder));
   if (box.isEmpty()) return null;
   const center = box.getCenter(new THREE.Vector3());
   const sphere = box.getBoundingSphere(new THREE.Sphere());
@@ -660,6 +885,7 @@ function resetView() {
   fit();
 }
 resetButton.addEventListener("click", resetView);
+replayButton.addEventListener("click", () => { replayMotions(); needsRender = 3; });
 
 // ---------- labels ----------
 
@@ -748,6 +974,13 @@ function layoutLabels() {
     let dx = anchor.x - center.x;
     let dy = anchor.y - center.y;
     if (Math.hypot(dx, dy) < 4) { dx = 0; dy = -1; }
+    // Parts lined up on a tall, thin model would stack labels on one line:
+    // send them out to alternating sides instead.
+    if (Math.abs(dx) < Math.abs(dy) * 0.35) {
+      const side = items.length % 2 === 0 ? 1 : -1;
+      dx = side * Math.max(Math.abs(dy), 30);
+      dy *= 0.35;
+    }
     // Lean toward up/down: there is more room above and below than at the sides.
     const length = Math.hypot(dx, dy);
     dx /= length; dy /= length;
@@ -835,6 +1068,10 @@ function apply(c) {
       for (const holder of parts.values()) { model.remove(holder); disposeObject(holder); }
       for (const id of [...labels.keys()]) removeLabel(id);
       parts.clear();
+      motions.length = 0;
+      playedMotions.length = 0;
+      replayButton.hidden = true;
+      clearSmoke();
       explodeAmount = explodeShown = 0;
       hotId = null;
       nextTagColor = 0;
@@ -870,6 +1107,10 @@ function apply(c) {
     }
     case "explode":
       explodeAmount = c.amount;
+      break;
+    case "animate":
+      playedMotions.push(c);
+      startMotion(c);
       break;
     case "highlight":
       setHot(c.id);
@@ -939,14 +1180,24 @@ function tick(now) {
     placeAll();
     animating = true;
   }
+  if (updateMotions(now)) animating = true;
+  if (smokeParticles.length) { updateSmoke(now, dt); animating = true; }
   for (const holder of parts.values()) {
     const { appearedAt, command } = holder.userData;
+    if (command.shape === "flame") {
+      const flicker = holder.children[0].children[0];
+      flicker.scale.set(0.94 + Math.random() * 0.12, 0.85 + Math.random() * 0.3, 0.94 + Math.random() * 0.12);
+      animating = true;
+    } else if (command.shape === "smoke") {
+      emitSmoke(holder, now);
+      animating = true;
+    }
     if (appearedAt) {
       // Parts pop in: a quick scale-up with a little overshoot.
       const t = Math.min(1, (now - appearedAt) / 340);
       const s = 0.55 + 0.45 * easeOutBack(t);
       holder.scale.setScalar(s);
-      if (t >= 1) { holder.userData.appearedAt = 0; holder.scale.setScalar(1); }
+      if (t >= 1) { holder.userData.appearedAt = 0; holder.scale.setScalar(holder.userData.motion.scale); }
       animating = true;
     }
     if (command.spin) {
