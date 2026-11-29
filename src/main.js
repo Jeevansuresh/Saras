@@ -966,7 +966,11 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
     output_config: { effort: configuration.effort },
     messages,
   };
+  // Leaving "thinking" out still lets current models think. Sonnet 5.5 turns it
+  // off only with "between_tools" (effort high or below); Opus 5.5 can't turn
+  // it off, so low effort is the only lever there.
   if (configuration.useThinking) requestBody.thinking = { type: "adaptive" };
+  else if (/sonnet-5-5/.test(configuration.model)) requestBody.thinking = { type: "between_tools" };
   if (selectedArea) requestBody.selected_area = true;
   if (annotatedArea) requestBody.annotated_area = true;
 
