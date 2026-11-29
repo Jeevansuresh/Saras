@@ -311,6 +311,7 @@ let currentAudioElement = null;
 let currentAudioObjectURL = null;
 let hasReportedPlaybackStart = false;
 let currentQueueTurnId = null;
+let pauseTimer = null;
 
 function releaseCurrentAudio() {
   if (currentAudioElement) {
@@ -326,6 +327,8 @@ function releaseCurrentAudio() {
 }
 
 function stopTextToSpeechPlayback() {
+  clearTimeout(pauseTimer);
+  pauseTimer = null;
   releaseCurrentAudio();
   queuedAudioChunks = [];
   isMoreAudioComing = false;
@@ -342,7 +345,7 @@ function playNextQueuedChunk() {
     return;
   }
 
-  const { audioBytes, mimeType, captionStart = 0, captionEnd = 0, turnId } = queuedAudioChunks.shift();
+  const { audioBytes, mimeType, captionStart = 0, captionEnd = 0, turnId, pauseBeforeMs = 0 } = queuedAudioChunks.shift();
   currentAudioObjectURL = URL.createObjectURL(new Blob([audioBytes], { type: mimeType }));
   const audioElement = new Audio(currentAudioObjectURL);
   currentAudioElement = audioElement;
@@ -381,7 +384,13 @@ function playNextQueuedChunk() {
     playNextQueuedChunk();
   };
   audioElement.onerror = playNextQueuedChunk;
-  audioElement.play().catch(playNextQueuedChunk);
+  // A short silence before a new board step, so the last step can sink in.
+  if (pauseBeforeMs > 0) {
+    pauseTimer = setTimeout(() => {
+      pauseTimer = null;
+      if (currentAudioElement === audioElement) audioElement.play().catch(playNextQueuedChunk);
+    }, Math.min(3000, pauseBeforeMs));
+  } else audioElement.play().catch(playNextQueuedChunk);
 }
 
 window.saras.on("tts-play", (audioChunk) => {

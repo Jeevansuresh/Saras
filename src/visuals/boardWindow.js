@@ -147,7 +147,7 @@ function registerCardProtocol({ isThreeDAllowed = () => true } = {}) {
 /**
  * @param {{ settingsFilePath: string, preloadPath: string, onVisibilityChange?: () => void }} options
  */
-function createBoardController({ settingsFilePath, preloadPath, onVisibilityChange = () => {} }) {
+function createBoardController({ settingsFilePath, preloadPath, onVisibilityChange = () => {}, avoidBounds = () => null }) {
   let boardWindow = null;
   let saveTimer = null;
   let isQuitting = false;
@@ -196,15 +196,30 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
       bounds.y + bounds.height <= workArea.y + workArea.height);
   }
 
+  const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
   function defaultBounds(width, height) {
-    // Right edge of the cursor's display, above where the caption sits.
+    // The middle of the cursor's display, clear of the chat window.
     const workArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    return {
-      x: workArea.x + workArea.width - width - 28,
-      y: workArea.y + Math.max(24, Math.round((workArea.height - height) / 2) - 90),
+    const bounds = {
+      x: workArea.x + Math.round((workArea.width - width) / 2),
+      y: workArea.y + Math.max(24, Math.round((workArea.height - height) / 2)),
       width,
       height,
     };
+    return clearOfChat(bounds, workArea);
+  }
+
+  /** Moves the board beside the chat window if it would sit on top of it. */
+  function clearOfChat(bounds, workArea = screen.getDisplayMatching(bounds).workArea) {
+    const chat = avoidBounds();
+    if (!chat || !overlaps(bounds, chat)) return bounds;
+    const gap = 24;
+    const leftX = chat.x - bounds.width - gap;
+    const rightX = chat.x + chat.width + gap;
+    if (leftX >= workArea.x + 8) return { ...bounds, x: leftX };
+    if (rightX + bounds.width <= workArea.x + workArea.width - 8) return { ...bounds, x: rightX };
+    return bounds;
   }
 
   function replayContent() {
@@ -220,7 +235,7 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
     const width = Math.max(320, Math.min(900, saved?.width || 480));
     const height = Math.max(240, Math.min(1000, saved?.height || 600));
     const bounds = saved && boundsFitOnSomeDisplay({ ...saved, width, height })
-      ? { x: saved.x, y: saved.y, width, height }
+      ? clearOfChat({ x: saved.x, y: saved.y, width, height })
       : defaultBounds(width, height);
 
     boardWindow = new BrowserWindow({
@@ -290,6 +305,9 @@ function createBoardController({ settingsFilePath, preloadPath, onVisibilityChan
   // Saras has stopped talking. While Saras talks, the global Esc shortcut in
   // main.js wins and stops the reply instead.
   function showFocused(window) {
+    const current = window.getBounds();
+    const moved = clearOfChat(current);
+    if (moved.x !== current.x) window.setBounds(moved);
     window.show();
     window.focus();
   }

@@ -79,6 +79,10 @@ const defaultConfiguration = {
   textToSpeechModel: "bulbul:v3",
   textToSpeechSpeaker: "shubh",
   textToSpeechPace: 1.05,
+  // Explanations with a board or a model are spoken a little slower, with a
+  // short pause before each new step so the student can read the last one.
+  textToSpeechExplainPace: 0.9,
+  boardStepPauseMs: 700,
 };
 
 const configurationFilePath = path.join(__dirname, "..", "config.json");
@@ -173,6 +177,8 @@ let overlayWindows = [];
 // Resolves with the finished push-to-talk recording ({ wavBytes, recordedSeconds }) or null.
 let resolvePendingRecording = null;
 let pushToTalkSessionCounter = 0;
+let pushToTalkPressedAt = 0;
+let keyReleaseWatcher = null;
 
 /** Set once quitting starts, so nothing new touches windows that are closing. */
 let isAppQuitting = false;
@@ -1134,7 +1140,7 @@ function splitTextForTextToSpeech(text) {
 }
 
 /** Returns decoded MP3 audio chunks for one piece of text. */
-async function fetchSarvamSpeechAudio(text, languageCode, abortSignal) {
+async function fetchSarvamSpeechAudio(text, languageCode, abortSignal, pace = configuration.textToSpeechPace) {
   const timeoutSignal = AbortSignal.timeout(30000);
   const requestSignal = abortSignal ? AbortSignal.any([abortSignal, timeoutSignal]) : timeoutSignal;
   const response = await fetch(`${configuration.workerBaseURL}/tts`, {
@@ -1145,7 +1151,7 @@ async function fetchSarvamSpeechAudio(text, languageCode, abortSignal) {
       language_code: languageCode,
       model: configuration.textToSpeechModel,
       speaker: configuration.textToSpeechSpeaker,
-      pace: configuration.textToSpeechPace,
+      pace,
       output_audio_codec: "mp3",
       enable_preprocessing: true,
     }),
@@ -1604,6 +1610,12 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
   let handledEventCount = 0;
   let heardCaptionCharacters = -1;
   let isEverythingQueued = false;
+  // Explaining mode: set once the reply opens a board, a step, a card or a model.
+  let isExplaining = false;
+  // Reply positions where a new board step starts; speech is cut there and
+  // the player pauses briefly before the sentence that comes with the step.
+  const stepOffsets = [];
+  let pauseBeforeNextChunk = false;
 
   function captionPositionForOffset(offset) {
     for (const range of chunkRanges) {
@@ -1626,6 +1638,8 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
 
   function takeNewVisualEvents(events) {
     for (const event of events.slice(handledEventCount)) {
+      if (event.type !== "mark" && event.type !== "cue") isExplaining = true;
+      if ((event.type === "step" || event.type === "visual") && event.offset > 0) stepOffsets.push(event.offset);
       // A new board can open straight away (it shows only a title); steps wait for the voice.
       if (event.type === "scene" || (event.type === "board" && pendingVisualEvents.length === 0)) onVisualEvent(event);
       else pendingVisualEvents.push(event);
@@ -1636,6 +1650,9 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
 
   function queueChunk(rawChunk, rawStart, rawEnd) {
     const textChunk = rawChunk.trim();
+    const pauseBeforeMs = pauseBeforeNextChunk && textChunk ? Math.max(0, configuration.boardStepPauseMs || 0) : 0;
+    if (textChunk) pauseBeforeNextChunk = false;
+    const pace = isExplaining ? (configuration.textToSpeechExplainPace || configuration.textToSpeechPace) : configuration.textToSpeechPace;
     if (!textChunk) {
       chunkRanges.push({ rawStart, rawEnd, captionStart: spokenText.length, captionEnd: spokenText.length });
       return;
@@ -1650,7 +1667,7 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
     queuedChunkCount += 1;
 
     // Start the request now; play it only after every earlier chunk.
-    const audioPromise = fetchSarvamSpeechAudio(textChunk, chunkLanguageCode, responseAbortSignal);
+    const audioPromise = fetchSarvamSpeechAudio(textChunk, chunkLanguageCode, responseAbortSignal, pace);
     audioPromise.catch(() => {});
     playbackChain = playbackChain.then(async () => {
       if (speechError || responseAbortSignal.aborted) return;
@@ -1671,10 +1688,23 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
         sendToAudioEngine(hasStartedPlayback ? "tts-enqueue" : "tts-play", {
           audioBytes: audioChunks[audioIndex], mimeType: "audio/mpeg",
           captionStart: pieceStart, captionEnd: pieceEnd, turnId,
+          pauseBeforeMs: audioIndex === 0 && hasStartedPlayback ? pauseBeforeMs : 0,
         });
         hasStartedPlayback = true;
       }
     });
+  }
+
+  /** Queues speakable text from consumedLength up to `endOffset`, cutting it
+   *  wherever a board step starts so a pause can go there. */
+  function queueSpeakableUpTo(speakableText, endOffset) {
+    while (consumedLength < endOffset) {
+      const cut = stepOffsets.filter((offset) => offset > consumedLength && offset < endOffset).sort((a, b) => a - b)[0];
+      const pieceEnd = cut ?? endOffset;
+      queueText(speakableText.slice(consumedLength, pieceEnd), consumedLength);
+      consumedLength = pieceEnd;
+      if (cut !== undefined) pauseBeforeNextChunk = true;
+    }
   }
 
   /** Queues `text` (which starts at reply position `baseOffset`) in request-sized pieces. */
@@ -1705,19 +1735,18 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
       let lastBoundaryEnd = 0;
       for (const match of pendingText.matchAll(sentenceBoundaryPattern)) lastBoundaryEnd = match.index + match[0].length;
       if (lastBoundaryEnd === 0) return;
-      if (queuedChunkCount > 0 && lastBoundaryEnd < minimumLaterSpeechChunkCharacters) return;
-      queueText(pendingText.slice(0, lastBoundaryEnd), consumedLength);
-      consumedLength += lastBoundaryEnd;
+      // While explaining, a step boundary is reason enough to speak what came before it.
+      const reachesStep = stepOffsets.some((offset) => offset > consumedLength && offset <= consumedLength + lastBoundaryEnd);
+      if (queuedChunkCount > 0 && lastBoundaryEnd < minimumLaterSpeechChunkCharacters && !reachesStep) return;
+      queueSpeakableUpTo(speakableText, consumedLength + lastBoundaryEnd);
     },
 
     /** Speaks whatever is left, waits for every request, then closes the queue. */
     async finish(fullText) {
       if (responseAbortSignal.aborted) return;
       const { speakable: finalSpeakableText, events } = parseReply(fullText, { final: true });
-      if (!speechError) {
-        queueText(finalSpeakableText.slice(consumedLength), consumedLength);
-        consumedLength = finalSpeakableText.length;
-      }
+      takeNewVisualEvents(events);
+      if (!speechError) queueSpeakableUpTo(finalSpeakableText, finalSpeakableText.length);
       isEverythingQueued = true;
       takeNewVisualEvents(events);
       await playbackChain;
@@ -1853,9 +1882,11 @@ function handleVisualEvent(turn, event) {
 
 function handlePushToTalkPressed() {
   pushToTalkSessionCounter += 1;
+  pushToTalkPressedAt = Date.now();
   const sessionId = pushToTalkSessionCounter;
 
   if (areaSelectionActive) cancelAreaSelection();
+  console.log(`🎙️ Listening${activeTurn ? " (stopping the current reply)" : ""}`);
   if (activeTurn) cancelCurrentReply();
   else {
     currentResponseAbortController?.abort();
@@ -1884,7 +1915,11 @@ function handlePushToTalkPressed() {
 
 async function handlePushToTalkReleased() {
   setInkMode(false);
-  if (voiceState !== "listening") return;
+  const heldSeconds = (Date.now() - pushToTalkPressedAt) / 1000;
+  if (voiceState !== "listening") {
+    console.warn(`⚠️ Keys released while Saras was "${voiceState}", not listening; ignored`);
+    return;
+  }
   const sessionId = pushToTalkSessionCounter;
   setVoiceState("processing");
 
@@ -1893,13 +1928,28 @@ async function handlePushToTalkReleased() {
     sendToAudioEngine("recording-finish", { sessionId });
     // Hard ceiling in case the audio window never answers (it may wait up
     // to 2.5 s for the live transcript).
-    setTimeout(() => resolve(null), 8000);
+    setTimeout(() => {
+      if (resolvePendingRecording === resolve) console.warn("⏳ The audio window didn't return the recording within 8 s");
+      resolve(null);
+    }, 8000);
   });
   resolvePendingRecording = null;
   if (sessionId !== pushToTalkSessionCounter || isAppQuitting) return;
 
+  // The keys were clearly held, but no audio came back: the audio engine is
+  // stuck. Restart it and say so, instead of going quiet.
+  const recordedSeconds = finishedRecording?.recordedSeconds ?? 0;
+  if (heldSeconds >= 0.7 && recordedSeconds < 0.4) {
+    console.warn(`⚠️ Held the keys ${heldSeconds.toFixed(1)} s but ${finishedRecording ? `the microphone recorded only ${recordedSeconds.toFixed(2)} s` : "no recording came back"}; restarting the audio engine`);
+    restartAudioEngine();
+    setVoiceState("idle");
+    showStatusBubble("the mic didn't pick that up, so I restarted it. try again", 4000);
+    scheduleTransientHideIfNeeded();
+    return;
+  }
   // Ignore accidental taps: nothing worth transcribing.
-  if (!finishedRecording || finishedRecording.recordedSeconds < 0.4) {
+  if (!finishedRecording || recordedSeconds < 0.4) {
+    console.log(`🤏 Ignored a ${heldSeconds.toFixed(1)} s tap`);
     setVoiceState("idle");
     scheduleTransientHideIfNeeded();
     return;
@@ -1922,6 +1972,7 @@ async function handlePushToTalkReleased() {
 
   if (sessionId !== pushToTalkSessionCounter) return;
   if (!transcript) {
+    console.log("🤷 The transcript came back empty");
     setVoiceState("idle");
     showStatusBubble("didn't catch that — try again", 3000);
     scheduleTransientHideIfNeeded();
@@ -1931,7 +1982,8 @@ async function handlePushToTalkReleased() {
   sendTranscriptToClaudeWithScreenshot(transcript);
 }
 
-function handlePushToTalkCancelled() {
+function handlePushToTalkCancelled(reason = "") {
+  console.log(`✋ Push-to-talk cancelled${reason ? ` (${reason})` : ""}`);
   setInkMode(false);
   clearInk();
   sendToAudioEngine("recording-cancel", { sessionId: pushToTalkSessionCounter });
@@ -1945,6 +1997,54 @@ function handlePushToTalkCancelled() {
  * key while holding the combo cancels the session, so ordinary shortcuts like
  * Ctrl+Alt+T don't trigger a question.
  */
+// Windows silently removes a low-level keyboard hook whose thread misses its
+// deadline (for example while the machine is busy), and never tells the app.
+// So while the keys are held, a tiny PowerShell helper also watches the real
+// Ctrl and Alt state; if the hook misses the release, the helper reports it
+// and the hook is reinstalled.
+const keyReleaseWatcherScript = `
+Add-Type -Namespace SarasKeys -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);'
+while (($line = [Console]::In.ReadLine()) -ne $null) {
+  if ($line -ne 'watch') { continue }
+  while ((([SarasKeys.Native]::GetAsyncKeyState(0x11) -band 0x8000) -ne 0) -and (([SarasKeys.Native]::GetAsyncKeyState(0x12) -band 0x8000) -ne 0)) { Start-Sleep -Milliseconds 30 }
+  [Console]::Out.WriteLine('released')
+  [Console]::Out.Flush()
+}`;
+
+function startKeyReleaseWatcher(onReleased) {
+  if (process.platform !== "win32") return null;
+  let watcher = null;
+  const launch = () => {
+    watcher = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", keyReleaseWatcherScript],
+      { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+    let buffered = "";
+    watcher.stdout.on("data", (data) => {
+      buffered += data.toString();
+      let newline;
+      while ((newline = buffered.indexOf("\n")) !== -1) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (line === "released") onReleased();
+      }
+    });
+    watcher.on("exit", () => {
+      watcher = null;
+      if (!isAppQuitting) setTimeout(launch, 2000);
+    });
+  };
+  launch();
+  return {
+    watch() {
+      try { watcher?.stdin.write("watch\n"); } catch { /* restarting */ }
+    },
+    stop() {
+      const current = watcher;
+      watcher = null;
+      current?.kill();
+    },
+  };
+}
+
 function startGlobalPushToTalkHook() {
   let isControlHeld = false;
   let isAltHeld = false;
@@ -1956,6 +2056,7 @@ function startGlobalPushToTalkHook() {
   const isShiftKey = (keycode) => keycode === UiohookKey.Shift || keycode === UiohookKey.ShiftRight;
 
   uIOhook.on("keydown", (event) => {
+    if (process.env.SARAS_DEBUG_KEYS) console.log(`⌨️ down ${event.keycode} active=${isShortcutActive}`);
     if (isControlKey(event.keycode)) {
       isControlHeld = true;
     } else if (isAltKey(event.keycode)) {
@@ -1964,23 +2065,27 @@ function startGlobalPushToTalkHook() {
       isShiftHeld = true;
       if (isShortcutActive) {
         isShortcutActive = false;
-        handlePushToTalkCancelled();
+        handlePushToTalkCancelled("Shift pressed");
       }
       return;
     } else {
       if (isShortcutActive) {
         isShortcutActive = false;
-        handlePushToTalkCancelled();
+        handlePushToTalkCancelled(`key ${event.keycode} pressed`);
       }
       return;
     }
     if (isControlHeld && isAltHeld && !isShiftHeld && !isShortcutActive) {
       isShortcutActive = true;
+      const startedAt = performance.now();
       handlePushToTalkPressed();
+      keyReleaseWatcher?.watch();
+      if (process.env.SARAS_DEBUG_KEYS) console.log(`⌨️ press handled in ${(performance.now() - startedAt).toFixed(0)} ms`);
     }
   });
 
   uIOhook.on("keyup", (event) => {
+    if (process.env.SARAS_DEBUG_KEYS) console.log(`⌨️ up ${event.keycode} active=${isShortcutActive}`);
     if (isControlKey(event.keycode)) isControlHeld = false;
     else if (isAltKey(event.keycode)) isAltHeld = false;
     else if (isShiftKey(event.keycode)) isShiftHeld = false;
@@ -1993,6 +2098,45 @@ function startGlobalPushToTalkHook() {
   });
 
   uIOhook.start();
+
+  const restartHook = (reason) => {
+    console.log(`⌨️ Reinstalling the keyboard hook (${reason})`);
+    try {
+      uIOhook.stop();
+    } catch { /* already stopped */ }
+    isControlHeld = isAltHeld = isShiftHeld = false;
+    try {
+      uIOhook.start();
+    } catch (error) {
+      console.warn("⚠️ Could not restart the keyboard hook:", error.message);
+    }
+  };
+
+  keyReleaseWatcher = startKeyReleaseWatcher(() => {
+    if (!isShortcutActive) return; // the hook already handled the release
+    isShortcutActive = false;
+    console.warn("⚠️ The keyboard hook missed the key release; the backup caught it");
+    handlePushToTalkReleased();
+    setTimeout(() => restartHook("it missed a key release"), 50);
+  });
+
+  // A hook Windows dropped while idle would ignore the next press entirely,
+  // so refresh it now and then when nothing is held.
+  setInterval(() => {
+    if (!isShortcutActive && !isControlHeld && !isAltHeld && voiceState === "idle") {
+      try { uIOhook.stop(); uIOhook.start(); } catch { /* next time */ }
+    }
+  }, 60000);
+
+  if (process.env.SARAS_DEBUG_KEYS) {
+    // Reports main-thread stalls, which make Windows drop the keyboard hook.
+    let expectedAt = Date.now() + 50;
+    setInterval(() => {
+      const lag = Date.now() - expectedAt;
+      if (lag > 150) console.log(`🐢 main thread stalled ${lag} ms (state ${voiceState})`);
+      expectedAt = Date.now() + 50;
+    }, 50);
+  }
 }
 
 // MARK: - AI Response Pipeline
@@ -2218,6 +2362,14 @@ function registerIPCHandlers() {
 
 // MARK: - Windows: audio engine + ask-by-typing
 
+function restartAudioEngine() {
+  if (isAppQuitting) return;
+  const oldWindow = audioEngineWindow;
+  audioEngineWindow = null;
+  if (oldWindow && !oldWindow.isDestroyed()) oldWindow.destroy();
+  createAudioEngineWindow();
+}
+
 function createAudioEngineWindow() {
   audioEngineWindow = new BrowserWindow({
     show: false,
@@ -2230,6 +2382,16 @@ function createAudioEngineWindow() {
     },
   });
   audioEngineWindow.loadFile(path.join(__dirname, "audio.html"));
+  // The audio window is hidden; surface its warnings and crashes in the log.
+  audioEngineWindow.webContents.on("console-message", (_event, level, message) => {
+    if (level >= 1) console.warn(`🔊 Audio: ${message}`);
+  });
+  const thisWindow = audioEngineWindow;
+  audioEngineWindow.webContents.on("render-process-gone", (_event, details) => {
+    if (thisWindow !== audioEngineWindow) return; // replaced on purpose
+    console.warn(`🔊 Audio window stopped (${details.reason}); restarting it`);
+    if (!isAppQuitting) setTimeout(restartAudioEngine, 500);
+  });
 }
 
 function openAskByTypingWindow() {
@@ -2430,6 +2592,8 @@ if (!app.requestSingleInstanceLock()) {
     board = createBoardController({
       settingsFilePath: path.join(app.getPath("userData"), "board.json"),
       preloadPath: path.join(__dirname, "preload.js"),
+      // Keep the board off the chat window when it opens.
+      avoidBounds: () => (captionWindow && !captionWindow.isDestroyed() && captionWindow.isVisible() ? captionWindow.getBounds() : null),
     });
     // Load the 3D engine in the hidden board shortly after start, so the first
     // model appears as soon as Claude sends it.
@@ -2507,6 +2671,7 @@ if (!app.requestSingleInstanceLock()) {
       uIOhook.removeAllListeners();
       uIOhook.stop();
     } catch {}
+    keyReleaseWatcher?.stop();
 
     currentResponseAbortController?.abort();
     currentResponseAbortController = null;

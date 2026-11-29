@@ -140,6 +140,8 @@ npm start
 | `textToSpeechModel` | `bulbul:v3` | Sarvam voice model. |
 | `textToSpeechSpeaker` | `shubh` | Sarvam voice name. Others include `priya`, `ritu`, `kavitha`, `gokul`, `vijay`. |
 | `textToSpeechPace` | `1.05` | Speaking speed, from 0.5 to 2.0. |
+| `textToSpeechExplainPace` | `0.9` | Speaking speed once an answer uses the board or a 3D model, so explanations are easier to follow. |
+| `boardStepPauseMs` | `700` | Silence before each new board step, so the last line can sink in. `0` turns it off. |
 
 The **Show captions** tray preference is saved separately in `userData/captions.json`; it is not a `config.json` key.
 
