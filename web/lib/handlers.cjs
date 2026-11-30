@@ -213,8 +213,10 @@ async function streamAskResult(result, res, image, inlineCards) {
   const emit = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
   let text = "";
   let pending = "";
+  // A Hindi letter can be split across two network chunks, so decode as a stream.
+  const decoder = new TextDecoder();
   for await (const chunk of result.body) {
-    pending += Buffer.from(chunk).toString("utf8");
+    pending += decoder.decode(chunk, { stream: true });
     const events = pending.split(/\r?\n\r?\n/);
     pending = events.pop() || "";
     for (const event of events) {

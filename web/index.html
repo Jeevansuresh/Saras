@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; frame-src 'self' https://www.youtube-nocookie.com; object-src 'none'">
   <title>Saras · Visual tutor</title>
   <link rel="stylesheet" href="/katex.css">
   <link rel="stylesheet" href="/app.css">
@@ -16,6 +16,9 @@
     <section class="intro">
       <h1>Ask about what’s on your screen.</h1>
       <p class="product-intro">Saras is a voice-first desktop tutor for Windows. Keep your textbook, lecture notes, or problem open. Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> and ask about what you see in Hindi, English, or a mix. Saras answers out loud, points to the relevant spot, and builds a visual explanation alongside your work.</p>
+      <div class="intro-video">
+        <iframe src="https://www.youtube-nocookie.com/embed/YRmkJcnSGag" title="Saras demo video" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+      </div>
       <ul class="desktop-features">
         <li><strong>Show Saras where you’re stuck.</strong> Select a region with <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd>, or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> to circle a detail as you speak.</li>
         <li><strong>See the working as you hear it.</strong> The board reveals equations one step at a time, animates forces and moving parts, and switches between overview and close-up diagrams as the explanation develops.</li>
@@ -45,12 +48,14 @@ SARVAM_API_KEY=your_sarvam_key</code></pre>
         <button data-demo="gears">How do gears transfer motion? · 3D</button>
       </div>
     </section>
-    <section class="board" aria-label="Saras board">
-      <div class="board-heading"><h2 id="title">How a plane takes off</h2><button id="stop" disabled>Stop</button></div>
-      <p id="caption" aria-live="polite">Choose a sample question to see Saras explain it on the board.</p>
-      <ol id="steps"></ol>
-      <div id="visual"></div>
-    </section>
+    <div id="chat" aria-label="Questions and answers">
+      <section class="board" aria-label="Saras board">
+        <div class="board-heading"><h2 class="board-title" id="title">How a plane takes off</h2><button class="board-stop" id="stop" disabled>Stop</button></div>
+        <p class="caption" id="caption" aria-live="polite">Choose a sample question to see Saras explain it on the board.</p>
+        <ol class="steps" id="steps"></ol>
+        <div class="visual" id="visual"></div>
+      </section>
+    </div>
     <section class="screen-share" aria-labelledby="screen-title">
       <div class="screen-heading">
         <div><h2 id="screen-title">Share a window or tab</h2><p>Choose a screen source, then ask Saras about what’s visible.</p></div>

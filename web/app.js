@@ -1,10 +1,23 @@
 "use strict";
 const byId = (id) => document.getElementById(id);
-const title = byId("title");
-const caption = byId("caption");
-const steps = byId("steps");
-const visual = byId("visual");
-const stop = byId("stop");
+// The board being filled now. Each new question gets its own board below the
+// last one, so earlier answers stay in the chat and can be scrolled back to.
+let board = document.querySelector("#chat .board");
+let title;
+let caption;
+let steps;
+let visual;
+let stop;
+function bindBoard(section) {
+  board = section;
+  title = section.querySelector(".board-title");
+  caption = section.querySelector(".caption");
+  steps = section.querySelector(".steps");
+  visual = section.querySelector(".visual");
+  stop = section.querySelector(".board-stop");
+  stop.addEventListener("click", stopPlayback);
+}
+bindBoard(board);
 const status = byId("status");
 const record = byId("record");
 const preview = byId("screen-preview");
@@ -80,6 +93,38 @@ function resetBoard() {
   visual.replaceChildren();
   frame = sceneFrame = null;
   pendingScene = [];
+}
+
+// Keeps the finished board in the chat and starts a fresh one below it.
+function newBoard() {
+  if (!board.dataset.used) {
+    board.dataset.used = "true";
+    resetBoard();
+    return;
+  }
+  stop.remove();
+  for (const element of board.querySelectorAll("[id]")) element.removeAttribute("id");
+  const next = document.createElement("section");
+  next.className = "board";
+  next.dataset.used = "true";
+  next.setAttribute("aria-label", "Saras board");
+  next.innerHTML = '<div class="board-heading"><h2 class="board-title"></h2><button class="board-stop" disabled>Stop</button></div>'
+    + '<p class="caption" aria-live="polite"></p><ol class="steps"></ol><div class="visual"></div>';
+  board.after(next);
+  bindBoard(next);
+  resetBoard();
+  next.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// Shows what Saras has said in full colour and the rest of the answer faded,
+// so text never disappears and reappears while the answer is spoken.
+function setCaption(said, unsaid = "") {
+  const saidPart = document.createElement("span");
+  saidPart.textContent = said;
+  const unsaidPart = document.createElement("span");
+  unsaidPart.className = "unsaid";
+  unsaidPart.textContent = unsaid;
+  caption.replaceChildren(saidPart, unsaidPart);
 }
 
 function showCard(url, name, documentHtml = null) {
@@ -309,8 +354,7 @@ function fetchSpeech(text, signal) {
 function narrate(text, signal, clip) {
   const words = (clip?.text || text).trim();
   if (!words) return Promise.resolve();
-  caption.lang = (clip?.text && !clip.voiced) || /\p{Script=Devanagari}/u.test(words) ? "hi" : /[\u0b80-\u0bff]/u.test(words) ? "ta" : "en";
-  caption.textContent = words;
+  const lang = (clip?.text && !clip.voiced) || /\p{Script=Devanagari}/u.test(words) ? "hi" : /[\u0b80-\u0bff]/u.test(words) ? "ta" : "en";
   return new Promise((resolve) => {
     const duration = Math.max(850, Math.min(16000, words.length * 58));
     let timer;
@@ -342,7 +386,7 @@ function narrate(text, signal, clip) {
     } else if (!clip && !silent && "speechSynthesis" in window) {
       const line = new SpeechSynthesisUtterance(words);
       utterance = line;
-      line.lang = caption.lang + "-IN";
+      line.lang = lang + "-IN";
       line.onend = finish;
       line.onerror = () => { clearTimeout(timer); timer = setTimeout(finish, duration); };
       timer = setTimeout(() => { line.onerror = null; window.speechSynthesis.cancel(); finish(); }, duration + 4000);
@@ -362,10 +406,10 @@ async function play(load, heading) {
   stopPlayback();
   const current = new AbortController();
   playback = current;
+  newBoard();
   stop.disabled = false;
-  resetBoard();
   title.textContent = heading;
-  caption.textContent = "Preparing the board…";
+  setCaption("", "Preparing the board…");
   try {
     const reply = await load(current.signal);
     let offset = 0;
@@ -385,6 +429,8 @@ async function play(load, heading) {
       if (!text.trim()) return;
       const clip = reply.narration ? reply.narration[clipIndex++] : await voiced.get(offset);
       if (current.signal.aborted) return;
+      if (reply.narration) setCaption((clip?.text || text).trim());
+      else setCaption(reply.speakable.slice(0, end), reply.speakable.slice(end));
       return narrate(text, current.signal, clip && !clip.text ? { ...clip, voiced: true } : clip);
     };
     for (const event of reply.events) {
@@ -395,6 +441,7 @@ async function play(load, heading) {
     }
     if (!current.signal.aborted) {
       await narrateThrough(reply.speakable.length);
+      if (!reply.narration && !current.signal.aborted) setCaption(reply.speakable);
       if (reply.pointing?.coordinate) addScreenMarker({ type: "point", ...reply.pointing, frameSize: reply.frameSize });
     }
   } catch (error) {
@@ -415,7 +462,7 @@ function ask(question, image) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ question, ...(frameImage ? { image: { base64: frameImage.base64, width: frameImage.width, height: frameImage.height } } : {}) }),
-  }, (progress) => { caption.textContent = progress; status.textContent = "Saras is thinking…"; });
+  }, (progress) => { setCaption("", progress); status.textContent = "Saras is thinking…"; });
   return play(async (signal) => {
     try {
       const reply = await send(signal, image);
@@ -435,7 +482,6 @@ function ask(question, image) {
 for (const button of document.querySelectorAll("[data-demo]")) {
   button.addEventListener("click", () => play((signal) => request("/api/demo?id=" + button.dataset.demo, { signal }), button.textContent));
 }
-stop.addEventListener("click", stopPlayback);
 byId("ask").addEventListener("submit", (event) => {
   event.preventDefault();
   const question = byId("question").value.trim();
@@ -471,7 +517,8 @@ async function beginVoiceHold() {
         status.textContent = "Transcribing…";
         try {
           const form = new FormData();
-          const mime = session.mimeType;
+          // Sarvam accepts "audio/webm" but rejects "audio/webm;codecs=opus".
+          const mime = (session.mimeType || "audio/webm").split(";")[0];
           const extension = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
           form.append("file", new Blob(chunks, { type: mime }), "question." + extension);
           form.append("model", "saaras:v4");
