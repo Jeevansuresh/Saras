@@ -22,7 +22,7 @@ jobs:
       - name: Verify home, credentials status, demos and narration
         run: |
           home="$(curl --fail --silent http://localhost:8080/)"
-          grep -F 'Sample questions you can ask' <<< "$home"
+          grep -F 'Try a guided example' <<< "$home"
           grep -F 'submitted demo video' <<< "$home"
           grep -F '.env.example' <<< "$home"
           curl --fail --silent http://localhost:8080/api/status | jq -e '.chat == false and .voice == false'
