@@ -90,6 +90,18 @@ Choose **Ask about an area…** from the tray or press **Ctrl + Alt + Shift + S*
 
 In the area overlay, choose the pen, highlighter, circle, or arrow from the toolbar. Marks are red by default, with yellow and blue available. If you draw a selection box too, it defines the crop; otherwise Saras uses the bounds of your marks plus about 40 pixels of padding. Choose **Done** or press **Enter**, then ask by voice or typing. Saras sends both a clean crop and a marked copy, so it can read what is underneath your marks. Use **Ctrl + Z** to undo, **Clear** to remove the marks and selection, and **Esc** to cancel and discard them.
 
+## Hackathon submission · Docker Compose
+
+From the repository root, run:
+
+```sh
+docker compose up --build
+```
+
+Open **http://localhost:8080**. The flight and math demos play without credentials or an environment file. Captions are always available, and narration uses the browser's installed voices.
+
+Optional live questions: copy `.env.example` to `.env`, set `ANTHROPIC_API_KEY` for typed questions and `SARVAM_API_KEY` for microphone transcription, then rerun Compose. Browser microphone access needs localhost or HTTPS. The Windows desktop version below uses its existing `worker/.dev.vars` file and provides the desktop overlay, screen capture, and 3D board.
+
 ## Setup
 
 **1. Worker keys.** Create `worker/.dev.vars`. It is already gitignored.

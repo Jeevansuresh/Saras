@@ -1,0 +1,192 @@
+"use strict";
+const byId = (id) => document.getElementById(id);
+const title = byId("title");
+const caption = byId("caption");
+const steps = byId("steps");
+const visual = byId("visual");
+const stop = byId("stop");
+const status = byId("status");
+const record = byId("record");
+let playback;
+let frame;
+let cueIndex;
+let queuedCues;
+let recorder;
+let recordingLimit;
+let live = { chat: false, voice: false };
+
+async function request(url, options) {
+  const response = await fetch(url, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+
+function resetBoard() {
+  steps.replaceChildren();
+  visual.replaceChildren();
+  frame = null;
+}
+
+function showCard(url, name) {
+  const card = document.createElement("iframe");
+  card.title = name;
+  card.setAttribute("sandbox", "allow-scripts");
+  card.src = url;
+  visual.replaceChildren(card);
+  frame = card;
+  cueIndex = 0;
+  const pending = [];
+  queuedCues = pending;
+  card.addEventListener("load", () => {
+    if (frame !== card) return;
+    for (const cue of pending) card.contentWindow.postMessage(cue, "*");
+    queuedCues = null;
+  });
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== frame?.contentWindow || event.data?.type !== "saras-resize") return;
+  const height = Number(event.data.height);
+  if (Number.isFinite(height)) frame.style.height = Math.min(620, Math.max(120, height)) + "px";
+});
+
+function reveal(event) {
+  if (event.type === "board") title.textContent = event.title || "Saras board";
+  if (event.type === "step") {
+    const row = document.createElement("li");
+    if (event.kind === "math") window.katex.render(event.content, row, { throwOnError: false });
+    else row.textContent = event.content;
+    steps.append(row);
+  }
+  if (event.type === "visual") showCard(event.url, event.title || "Diagram");
+  if (event.type === "cue" && frame) {
+    const cue = { type: "saras-cue", index: cueIndex++, name: event.name };
+    if (queuedCues) queuedCues.push(cue);
+    else frame.contentWindow.postMessage(cue, "*");
+  }
+}
+
+function narrate(text, signal) {
+  const words = text.trim();
+  if (!words) return Promise.resolve();
+  caption.textContent = words;
+  return new Promise((resolve) => {
+    const duration = Math.max(850, Math.min(16000, words.length * 58));
+    let timer;
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    signal.addEventListener("abort", finish, { once: true });
+    if ("speechSynthesis" in window && !new URLSearchParams(location.search).has("silent")) {
+      const line = new SpeechSynthesisUtterance(words);
+      line.lang = /[\u0b80-\u0bff]/u.test(words) ? "ta-IN" : "en-IN";
+      line.onend = finish;
+      line.onerror = () => { clearTimeout(timer); timer = setTimeout(finish, duration); };
+      timer = setTimeout(() => { line.onerror = null; window.speechSynthesis.cancel(); finish(); }, duration + 4000);
+      window.speechSynthesis.speak(line);
+    } else timer = setTimeout(finish, duration);
+  });
+}
+
+function stopPlayback() {
+  playback?.abort();
+  window.speechSynthesis?.cancel();
+  playback = null;
+  stop.disabled = true;
+}
+
+async function play(load, heading) {
+  stopPlayback();
+  const current = new AbortController();
+  playback = current;
+  stop.disabled = false;
+  resetBoard();
+  title.textContent = heading;
+  caption.textContent = "Preparing the board…";
+  try {
+    const reply = await load(current.signal);
+    let offset = 0;
+    for (const event of reply.events) {
+      await narrate(reply.speakable.slice(offset, event.offset), current.signal);
+      if (current.signal.aborted) return;
+      reveal(event);
+      offset = event.offset;
+    }
+    if (!current.signal.aborted) await narrate(reply.speakable.slice(offset), current.signal);
+  } catch (error) {
+    if (!current.signal.aborted) caption.textContent = error.message;
+  } finally {
+    if (playback === current) stopPlayback();
+  }
+}
+
+function ask(question) {
+  return play((signal) => request("/api/ask", {
+    signal, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }),
+  }), question);
+}
+
+for (const button of document.querySelectorAll("[data-demo]")) {
+  button.addEventListener("click", () => play((signal) => request("/api/demo?id=" + button.dataset.demo, { signal }), button.textContent));
+}
+stop.addEventListener("click", stopPlayback);
+byId("ask").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const question = byId("question").value.trim();
+  if (live.chat && question) void ask(question);
+});
+
+record.addEventListener("click", async () => {
+  if (recorder?.state === "recording") { recorder.stop(); return; }
+  record.disabled = true;
+  let stream;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("The microphone requires localhost or HTTPS.");
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    recorder = new MediaRecorder(stream);
+    const session = recorder;
+    session.addEventListener("dataavailable", ({ data }) => { if (data.size) chunks.push(data); });
+    session.addEventListener("stop", async () => {
+      clearTimeout(recordingLimit);
+      stream.getTracks().forEach((track) => track.stop());
+      record.disabled = true;
+      record.textContent = "Record question";
+      status.textContent = "Transcribing…";
+      try {
+        const form = new FormData();
+        const mime = session.mimeType;
+        const extension = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+        form.append("file", new Blob(chunks, { type: mime }), "question." + extension);
+        form.append("model", "saaras:v4");
+        form.append("mode", "codemix");
+        form.append("language_code", "unknown");
+        const { transcript } = await request("/api/transcribe", { method: "POST", body: form });
+        if (!transcript?.trim()) throw new Error("No speech detected.");
+        byId("question").value = transcript;
+        status.textContent = "Live question ready";
+        void ask(transcript);
+      } catch (error) { status.textContent = error.message; }
+      finally { record.disabled = !live.voice; }
+    }, { once: true });
+    session.start();
+    recordingLimit = setTimeout(() => { if (session.state === "recording") session.stop(); }, 25000);
+    record.disabled = false;
+    record.textContent = "Send recording";
+    status.textContent = "Listening…";
+  } catch (error) {
+    stream?.getTracks().forEach((track) => track.stop());
+    status.textContent = error.message;
+    record.disabled = !live.voice;
+  }
+});
+
+request("/api/status").then((availability) => {
+  live = availability;
+  byId("question").disabled = byId("send").disabled = !live.chat;
+  record.disabled = !live.voice;
+  status.textContent = live.voice ? "Live voice ready" : live.chat ? "Microphone key not set" : "Live question key not set. The demos are ready to play.";
+}).catch(() => { status.textContent = "Live service unavailable."; });

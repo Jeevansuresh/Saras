@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'">
+  <title>Saras · Visual tutor</title>
+  <link rel="stylesheet" href="/katex.css">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/katex.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header><strong>Saras</strong><span>Visual tutor</span></header>
+    <section class="intro">
+      <h1>Learn by asking.</h1>
+      <p>Ask in Tamil or English, then follow the explanation on the board.</p>
+      <div class="actions">
+        <button data-demo="flight" class="primary">Play flight demo</button>
+        <button data-demo="math">Try the math demo</button>
+      </div>
+    </section>
+    <section class="board" aria-label="Saras board">
+      <div class="board-heading"><h2 id="title">How a plane takes off</h2><button id="stop" disabled>Stop</button></div>
+      <p id="caption" aria-live="polite">Play the demo to see how thrust, drag, lift, and weight change during takeoff.</p>
+      <ol id="steps"></ol>
+      <div id="visual"></div>
+    </section>
+    <form id="ask">
+      <label for="question">Ask Saras</label>
+      <div class="actions">
+        <input id="question" maxlength="4000" placeholder="Why does a steel ship float?" disabled>
+        <button id="send" type="submit" disabled>Ask</button>
+        <button id="record" type="button" disabled>Record question</button>
+      </div>
+      <p id="status" role="status">Checking live features…</p>
+    </form>
+  </main>
+</body>
+</html>

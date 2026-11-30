@@ -1,0 +1,38 @@
+name: Compose submission smoke test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  no-keys:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start without .env
+        run: |
+          test ! -e .env
+          docker compose config --quiet
+          docker compose up --build --wait --wait-timeout 90
+      - name: Verify home, credentials status and both demos
+        run: |
+          curl --fail --silent http://localhost:8080/ | grep -F 'Learn by asking.'
+          curl --fail --silent http://localhost:8080/api/status | jq -e '.chat == false and .voice == false'
+          for demo in flight math; do
+            card="$(curl --fail --silent "http://localhost:8080/api/demo?id=$demo" | jq -er '.events[] | select(.type == "visual") | .url')"
+            curl --fail --silent "http://localhost:8080$card" | grep -E '<canvas|Saras\.stage' >/dev/null
+          done
+          code="$(curl --silent --output ask.json --write-out '%{http_code}' -X POST http://localhost:8080/api/ask)"
+          test "$code" = 503
+          jq -e '.error == "key not set"' ask.json
+      - name: Container logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop services
+        if: always()
+        run: docker compose down

@@ -1,0 +1,15 @@
+.git
+node_modules
+**/node_modules
+**/.wrangler
+.env
+.env.*
+**/.env
+**/.env.*
+**/.dev.vars*
+**/dev.vars
+config.json
+demo-visuals
+submission
+*.png
+*.mp4

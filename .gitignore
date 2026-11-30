@@ -6,3 +6,8 @@ worker/.wrangler/
 # Keys belong in worker/.dev.vars; ignore the common misspelling too.
 worker/dev.vars
 board-smoke*.png
+
+.env
+.env.*
+!.env.example
+submission/*.mp4
