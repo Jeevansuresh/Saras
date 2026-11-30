@@ -241,7 +241,7 @@ function drawScreenMark(mark) {
   }
 }
 
-// MARK: - Drawing on the screen while asking (hold Ctrl + Alt and drag)
+// MARK: - Drawing on the screen while asking (Ctrl + Alt + D, then drag)
 //
 // While push-to-talk is held, the main process makes this overlay accept the
 // mouse. Strokes are drawn here instantly and sent to the main process in

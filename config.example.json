@@ -5,7 +5,7 @@
   "showSarasAlways": true,
   "speechToTextModel": "saaras:v4",
   "speechToTextMode": "codemix",
-  "speechToTextLanguageCode": "ta-IN",
+  "speechToTextLanguageCode": "hi-IN",
   "textToSpeechModel": "bulbul:v3",
   "textToSpeechSpeaker": "shubh",
   "textToSpeechPace": 1.05

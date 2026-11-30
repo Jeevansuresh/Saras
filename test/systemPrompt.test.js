@@ -45,7 +45,7 @@ test("physical explanations pair the subject and its motion with formulas by def
 
 test("the integral example in the prompt opens with speech, before its board", () => {
   const prompt = buildSystemPrompt();
-  const start = prompt.indexOf('"இந்த integral');
+  const start = prompt.indexOf('"इस इंटीग्रल');
   assert.ok(start > 0, "example found");
   const example = prompt.slice(start + 1, prompt.indexOf("[POINT:none]", start) + "[POINT:none]".length);
   const { speakable, events } = parseReply(example, { final: true });

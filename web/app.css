@@ -8,8 +8,14 @@ header span, #status { color: #54564a; }
 .intro { margin: 28px 0 22px; }
 h1 { font: 600 clamp(2.2rem, 6vw, 4.3rem)/1.05 Georgia, serif; margin: 0; }
 .intro p { margin: 10px 0 17px; }
-.product-intro, .try-live { max-width: 72ch; }
-.try-live { color: #42443b; }
+.product-intro { max-width: 72ch; }
+.desktop-features { max-width: 76ch; padding-left: 23px; }
+.desktop-features li + li { margin-top: 7px; }
+.desktop-setup { margin-top: 20px; padding: 16px clamp(12px, 3vw, 24px); border: 1px solid #d6d0bc; border-radius: 12px; background: #fffcf3; }
+.desktop-setup p { max-width: 76ch; margin: 8px 0 10px; }
+.desktop-setup p:last-child { margin-bottom: 0; }
+.desktop-setup pre { margin: 6px 0 12px; padding: 9px 12px; overflow-x: auto; border-radius: 6px; background: #eee9db; }
+kbd { padding: 0 3px; font-size: .9em; }
 .screen-disclosure { padding: 12px 14px; background: #e9e5d7; border-left: 3px solid #75674a; }
 .examples-title { margin-top: 22px; }
 .intro .examples-note { margin: 4px 0 12px; }

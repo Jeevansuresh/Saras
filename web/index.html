@@ -14,12 +14,29 @@
   <main>
     <header><strong>Saras</strong><span>Visual tutor</span></header>
     <section class="intro">
-      <h1>Learn by asking.</h1>
-      <p class="product-intro">Saras is a voice-first tutor that can see what you’re working on. Ask about a formula, part of a diagram, or something on your screen. Saras explains it out loud and can draw, animate, or build an interactive 3D model as it talks.</p>
-      <p class="screen-disclosure"><strong>Screen monitoring disclosure.</strong> Saras for Windows is an on-demand screen monitoring app. It captures your screen when you ask a question so it can explain what you’re looking at. It does not continuously watch or record your screen. This browser demo does not capture your screen.</p>
+      <h1>Ask about what’s on your screen.</h1>
+      <p class="product-intro">Saras is a voice-first desktop tutor for Windows. Keep your textbook, lecture notes, or problem open. Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> and ask about what you see in Hindi, English, or a mix. Saras answers out loud, points to the relevant spot, and builds a visual explanation alongside your work.</p>
+      <ul class="desktop-features">
+        <li><strong>Show Saras where you’re stuck.</strong> Select a region with <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd>, or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> to circle a detail as you speak.</li>
+        <li><strong>See the working as you hear it.</strong> The board reveals equations one step at a time, animates forces and moving parts, and switches between overview and close-up diagrams as the explanation develops.</li>
+        <li><strong>Explore in 3D and ask follow-ups.</strong> Enable <strong>3D diagrams</strong> in the tray to rotate and inspect models. Keep asking about the same topic by voice or in the chat window.</li>
+      </ul>
+      <p class="screen-disclosure"><strong>Screen monitoring disclosure.</strong> Saras for Windows is an on-demand screen monitoring app. It captures your screen when you ask so it can explain what you’re looking at. It does not continuously watch or record your screen. This browser showcase does not capture your screen.</p>
+      <section class="desktop-setup" aria-labelledby="desktop-title">
+        <h2 id="desktop-title">Run Saras on Windows</h2>
+        <p>Docker Compose opens this browser showcase. The overlay, global hotkey, and screen capture run in your Windows desktop session through Electron. The submitted demo video shows that full desktop workflow.</p>
+        <p><strong>Try the desktop app without keys.</strong> Install Node.js, open PowerShell in the cloned Saras repository, and run:</p>
+        <pre><code>npm ci
+npm run demo:desktop</code></pre>
+        <p>This opens the native Saras board and plays a narrated flight example.</p>
+        <p><strong>Ask live questions about your own screen.</strong> Create <code>worker/.dev.vars</code> with your own credentials:</p>
+        <pre><code>ANTHROPIC_API_KEY=your_anthropic_key
+SARVAM_API_KEY=your_sarvam_key</code></pre>
+        <p>From the repository root, run <code>npm run worker</code> in one PowerShell window and <code>npm start</code> in another. Look for Saras in the Windows tray and hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> to ask your first question.</p>
+        <p>For live questions in this browser, copy <code>.env.example</code> to <code>.env</code>, add your API keys, and restart Docker Compose.</p>
+      </section>
       <h2 class="examples-title">Sample questions you can ask</h2>
-      <p class="examples-note">These are a few short, prerecorded answers with animated visuals. They show what the board can do, and they play without API keys.</p>
-      <p class="try-live">Watch the submitted demo video for the full Windows experience. To ask your own questions in this browser, copy <code>.env.example</code> to <code>.env</code>, add your API keys, and restart Docker Compose.</p>
+      <p class="examples-note">The short answers below use prerecorded Hindi narration and demonstrate parts of the real Saras experience, including step-by-step working, animated explanations, and interactive 3D views. They play without API keys.</p>
       <div class="actions">
         <button data-demo="flight" class="primary">How does a plane fly?</button>
         <button data-demo="math">Can you solve this integral?</button>

@@ -6,7 +6,7 @@
 //  hook (hold Ctrl + Alt), screen capture, the Claude request, and the
 //  pipeline that ties them together:
 //
-//    hold Ctrl+Alt → record mic → release → Sarvam speech-to-text (Tamil +
+//    hold Ctrl+Alt → record mic → release → Sarvam speech-to-text (Hindi +
 //    English) → screenshot all displays → Claude → speak the reply with
 //    Sarvam text-to-speech (Windows voice as fallback) → fly the blue buddy
 //    to [POINT:x,y]. All network calls go through the Worker.
@@ -62,19 +62,16 @@ const defaultConfiguration = {
   // Let Claude write three.js 3D cards on the board. Off by default: 3D cards
   // take long to write and push back the first spoken word.
   useVisual3D: false,
-  // Holding Ctrl + Alt to talk also turns the mouse into a pen on screen.
-  // Off by default, because mouse clicks then draw instead of clicking.
-  useScreenDrawing: false,
-  // Sarvam speech-to-text: saaras:v4 in codemix mode keeps Tamil words in
-  // Tamil script and English words in English ("unknown" = auto-detect).
+  // Sarvam speech-to-text: saaras:v4 in codemix mode keeps Hindi words in
+  // Devanagari and English words in English ("unknown" = auto-detect).
   speechToTextModel: "saaras:v4",
   speechToTextMode: "codemix",
-  speechToTextLanguageCode: "ta-IN",
+  speechToTextLanguageCode: "hi-IN",
   // Stream the mic to Sarvam real-time speech-to-text while the keys are held,
   // so the transcript is ready right after release. The WAV upload stays as
   // the fallback.
   useLiveTranscription: true,
-  // Sarvam text-to-speech (bulbul). Replies with Tamil script use ta-IN,
+  // Sarvam text-to-speech (bulbul). Replies with Devanagari use hi-IN,
   // English-only replies use en-IN.
   textToSpeechModel: "bulbul:v3",
   textToSpeechSpeaker: "shubh",
@@ -443,7 +440,7 @@ function finishCaptionSpeech() {
 
 // MARK: - Drawing On The Screen
 //
-// While Ctrl + Alt is held, the overlays take the mouse so the user can circle
+// When drawing is enabled for a question, the overlays take the mouse so the user can circle
 // or underline what they mean. The strokes stay visible during the answer and
 // are drawn onto the screenshot Claude gets.
 
@@ -1078,7 +1075,10 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
     model: configuration.model,
     max_tokens: 8000,
     stream: true,
-    system: buildSystemPrompt({ allowThreeD: configuration.useVisual3D }),
+    system: buildSystemPrompt({
+      allowThreeD: configuration.useVisual3D,
+      languageCode: configuration.speechToTextLanguageCode,
+    }),
     output_config: { effort: configuration.effort },
     messages,
   };
@@ -1143,6 +1143,7 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
 
 // Sarvam accepts up to 2,500 characters per request; stay well under it.
 const maximumTextToSpeechCharactersPerRequest = 1500;
+const hindiScriptPattern = /\p{Script=Devanagari}/u;
 const tamilScriptPattern = /[஀-௿]/;
 
 /** Splits a reply into sentence-aligned chunks under the per-request limit. */
@@ -1676,7 +1677,7 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
     revealDueVisualEvents();
   }
 
-  function queueChunk(rawChunk, rawStart, rawEnd) {
+  function queueChunk(rawChunk, rawStart, rawEnd, localAudioPath = null) {
     const textChunk = rawChunk.trim();
     const pauseBeforeMs = pauseBeforeNextChunk && textChunk ? Math.max(0, configuration.boardStepPauseMs || 0) : 0;
     if (textChunk) pauseBeforeNextChunk = false;
@@ -1685,8 +1686,9 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
       chunkRanges.push({ rawStart, rawEnd, captionStart: spokenText.length, captionEnd: spokenText.length });
       return;
     }
-    // Once any Tamil appears, stay on the Tamil voice for the rest of the reply.
-    if (tamilScriptPattern.test(textChunk)) languageCode = "ta-IN";
+    // Keep the chosen Indian-language voice across short code-mixed chunks.
+    if (hindiScriptPattern.test(textChunk)) languageCode = "hi-IN";
+    else if (tamilScriptPattern.test(textChunk)) languageCode = "ta-IN";
     const chunkLanguageCode = languageCode || "en-IN";
     const captionStart = spokenText ? spokenText.length + 1 : 0;
     spokenText = spokenText ? `${spokenText} ${textChunk}` : textChunk;
@@ -1695,7 +1697,9 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
     queuedChunkCount += 1;
 
     // Start the request now; play it only after every earlier chunk.
-    const audioPromise = fetchSarvamSpeechAudio(textChunk, chunkLanguageCode, responseAbortSignal, pace);
+    const audioPromise = localAudioPath
+      ? fs.promises.readFile(localAudioPath, { signal: responseAbortSignal }).then((bytes) => [new Uint8Array(bytes)])
+      : fetchSarvamSpeechAudio(textChunk, chunkLanguageCode, responseAbortSignal, pace);
     audioPromise.catch(() => {});
     playbackChain = playbackChain.then(async () => {
       if (speechError || responseAbortSignal.aborted) return;
@@ -1770,11 +1774,23 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
     },
 
     /** Speaks whatever is left, waits for every request, then closes the queue. */
-    async finish(fullText) {
+    async finish(fullText, recordedClips = null) {
       if (responseAbortSignal.aborted) return;
       const { speakable: finalSpeakableText, events } = parseReply(fullText, { final: true });
       takeNewVisualEvents(events);
-      if (!speechError) queueSpeakableUpTo(finalSpeakableText, finalSpeakableText.length);
+      if (recordedClips) {
+        let offset = 0;
+        let clipIndex = 0;
+        for (const end of [...events.map((event) => event.offset), finalSpeakableText.length]) {
+          if (end <= offset) continue;
+          const segment = finalSpeakableText.slice(offset, end);
+          if (segment.trim()) {
+            const clip = recordedClips[clipIndex++];
+            queueChunk(clip.text, offset, end, clip.path);
+          } else queueChunk("", offset, end);
+          offset = end;
+        }
+      } else if (!speechError) queueSpeakableUpTo(finalSpeakableText, finalSpeakableText.length);
       isEverythingQueued = true;
       takeNewVisualEvents(events);
       await playbackChain;
@@ -1932,14 +1948,6 @@ function handlePushToTalkPressed(fromDock = false) {
   dockRecording = fromDock;
   setVoiceState("listening");
   latestAudioLevel = 0;
-  if (configuration.useScreenDrawing) {
-    setInkMode(true);
-    if (inkHintShownCount < 3) {
-      inkHintShownCount += 1;
-      showStatusBubble("talk, and drag the mouse to circle what you mean", 2600);
-    }
-  }
-
   sendToAudioEngine("recording-start", { sessionId, liveTranscriptionURL: buildLiveTranscriptionURL() });
   if (fromDock) {
     dockRecordingTimeout = setTimeout(() => {
@@ -2029,7 +2037,7 @@ function handlePushToTalkCancelled(reason = "") {
 /**
  * Global Ctrl + Alt hold detection via a low-level keyboard hook (the Windows
  * equivalent of the Mac app's listen-only CGEvent tap). Pressing any other
- * key while holding the combo cancels the session, so ordinary shortcuts like
+ * key other than D while holding the combo cancels the session, so ordinary shortcuts like
  * Ctrl+Alt+T don't trigger a question.
  */
 // Windows silently removes a low-level keyboard hook whose thread misses its
@@ -2080,6 +2088,15 @@ function startKeyReleaseWatcher(onReleased) {
   };
 }
 
+function enableDrawingForQuestion() {
+  if (voiceState !== "listening" || isInkModeOn) return;
+  setInkMode(true);
+  if (inkHintShownCount < 3) {
+    inkHintShownCount += 1;
+    showStatusBubble("talk, and drag the mouse to circle what you mean", 2600);
+  }
+}
+
 function startGlobalPushToTalkHook() {
   let isControlHeld = false;
   let isAltHeld = false;
@@ -2096,6 +2113,9 @@ function startGlobalPushToTalkHook() {
       isControlHeld = true;
     } else if (isAltKey(event.keycode)) {
       isAltHeld = true;
+    } else if (event.keycode === UiohookKey.D && isShortcutActive && isControlHeld && isAltHeld && !isShiftHeld && !event.metaKey) {
+      enableDrawingForQuestion();
+      return;
     } else if (isShiftKey(event.keycode)) {
       isShiftHeld = true;
       if (isShortcutActive) {
@@ -2197,7 +2217,17 @@ function playDiagramDemo() {
   sendTranscriptToClaudeWithScreenshot("(diagram demo)", { scriptedResponse: planeDemoReply });
 }
 
-async function sendTranscriptToClaudeWithScreenshot(transcript, { scriptedResponse = null } = {}) {
+function playDesktopShowcase() {
+  if (areaSelectionActive) cancelAreaSelection();
+  if (!board.isEnabled()) board.setEnabled(true);
+  const { flight } = require("../web/demo-narration.json");
+  const recordedClips = flight.map((text, index) => ({
+    text, path: path.join(__dirname, "..", "web", "audio", `flight-${index + 1}.mp3`),
+  }));
+  void sendTranscriptToClaudeWithScreenshot("How does a plane fly?", { scriptedResponse: planeDemoReply, recordedClips });
+}
+
+async function sendTranscriptToClaudeWithScreenshot(transcript, { scriptedResponse = null, recordedClips = null } = {}) {
   if (activeTurn) cancelCurrentReply();
   else currentResponseAbortController?.abort();
   stopAllSpeech();
@@ -2245,7 +2275,8 @@ async function sendTranscriptToClaudeWithScreenshot(transcript, { scriptedRespon
     turn.speaker = streamingSpeaker;
     const onTextDelta = (textSoFar) => streamingSpeaker.push(textSoFar);
     const { responseText, stopReason } = scriptedResponse
-      ? await streamScriptedResponse(scriptedResponse, responseAbortController.signal, onTextDelta)
+      ? (recordedClips ? { responseText: scriptedResponse, stopReason: "end_turn" }
+        : await streamScriptedResponse(scriptedResponse, responseAbortController.signal, onTextDelta))
       : await streamClaudeResponse({
         labeledImages: imagesForClaude,
         userPrompt: transcript,
@@ -2287,12 +2318,12 @@ async function sendTranscriptToClaudeWithScreenshot(transcript, { scriptedRespon
       }
     }
 
-    turn.chatEntry.answer = spokenText.trim();
+    turn.chatEntry.answer = recordedClips ? recordedClips.map((clip) => clip.text).join(" ") : spokenText.trim();
     sendChatHistory();
     console.log(`🤖 Saras: ${spokenText}`);
     const boardEventCount = parsedReply.events.filter((event) => event.type !== "mark").length;
     if (boardEventCount) console.log(`🧮 Board: ${boardEventCount} item(s)`);
-    await streamingSpeaker.finish(responseText);
+    await streamingSpeaker.finish(responseText, recordedClips);
   } catch (error) {
     if (responseAbortController.signal.aborted || !isCurrentTurn(turn)) return;
     console.warn("⚠️ Companion response error:", error.message);
@@ -2559,15 +2590,7 @@ function refreshTrayMenu() {
           if (menuItem.checked) board?.prewarm();
         },
       },
-      {
-        label: "Draw while talking",
-        type: "checkbox",
-        checked: configuration.useScreenDrawing,
-        click: (menuItem) => {
-          configuration.useScreenDrawing = menuItem.checked;
-          saveConfiguration();
-        },
-      },
+      { label: "Draw on screen: Ctrl + Alt + D", enabled: false },
       { label: "Play board demo", click: playBoardDemo },
       { label: "Play diagram demo", click: playDiagramDemo },
       {
@@ -2658,7 +2681,8 @@ if (!app.requestSingleInstanceLock()) {
 
     buddyAnimationInterval = setInterval(stepBuddyAnimation, 16);
     startGlobalPushToTalkHook();
-    checkWorkerReachable();
+    if (process.argv.includes("--desktop-demo")) setTimeout(playDesktopShowcase, 900);
+    else checkWorkerReachable();
     // Development aids: SARAS_DEMO_ON_START=1 plays the board demo after launch;
     // SARAS_TEST_QUESTION runs the end-to-end self-test in test/selfTest.js.
     if (process.env.SARAS_DEMO_ON_START) setTimeout(process.env.SARAS_DEMO_ON_START === "diagram" ? playDiagramDemo : playBoardDemo, 4000);
@@ -2674,6 +2698,10 @@ if (!app.requestSingleInstanceLock()) {
 
     console.log(`✨ Saras running. Worker: ${configuration.workerBaseURL}, model: ${configuration.model}`);
     console.log("   Hold Ctrl + Alt and talk. Right-click the tray icon for options.");
+  });
+
+  app.on("second-instance", (_event, argv) => {
+    if (argv.includes("--desktop-demo")) void app.whenReady().then(playDesktopShowcase);
   });
 
   // Tray app: keep running with no visible windows.

@@ -97,6 +97,7 @@ function reveal(event) {
 function narrate(text, signal, clip) {
   const words = (clip?.text || text).trim();
   if (!words) return Promise.resolve();
+  caption.lang = clip || /\p{Script=Devanagari}/u.test(words) ? "hi" : /[\u0b80-\u0bff]/u.test(words) ? "ta" : "en";
   caption.textContent = words;
   return new Promise((resolve) => {
     const duration = Math.max(850, Math.min(16000, words.length * 58));
@@ -129,7 +130,7 @@ function narrate(text, signal, clip) {
     } else if (!clip && !silent && "speechSynthesis" in window) {
       const line = new SpeechSynthesisUtterance(words);
       utterance = line;
-      line.lang = /[\u0b80-\u0bff]/u.test(words) ? "ta-IN" : "en-IN";
+      line.lang = caption.lang + "-IN";
       line.onend = finish;
       line.onerror = () => { clearTimeout(timer); timer = setTimeout(finish, duration); };
       timer = setTimeout(() => { line.onerror = null; window.speechSynthesis.cancel(); finish(); }, duration + 4000);
@@ -216,7 +217,7 @@ record.addEventListener("click", async () => {
         form.append("file", new Blob(chunks, { type: mime }), "question." + extension);
         form.append("model", "saaras:v4");
         form.append("mode", "codemix");
-        form.append("language_code", "unknown");
+        form.append("language_code", "hi-IN");
         const { transcript } = await request("/api/transcribe", { method: "POST", body: form });
         if (!transcript?.trim()) throw new Error("No speech detected.");
         byId("question").value = transcript;

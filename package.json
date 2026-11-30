@@ -8,6 +8,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "demo:desktop": "electron . --desktop-demo",
     "worker": "cd worker && npx wrangler dev --port 8787",
     "test": "node --test test/*.test.js",
     "test:board": "electron test/boardSmoke.js",

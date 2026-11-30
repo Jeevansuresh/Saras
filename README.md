@@ -6,8 +6,8 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 
 ## How it works
 
-1. Hold **Ctrl + Alt** and talk in Tamil, English, or a mix. The buddy shows a live waveform on the left edge while it records. Hover over the edge tab, then click **Dictate** to start a voice question. Click again to send it or press **Esc** to cancel.
-2. Let go. While you talk, your voice streams to Sarvam's live speech-to-text (`saaras:v4`, codemix mode), so the transcript is ready right away. Tamil words come back in Tamil script and English words in English. If the live connection fails, Saras uploads the recording instead.
+1. Hold **Ctrl + Alt** and talk in Hindi, English, or a mix. The buddy shows a live waveform on the left edge while it records. Hover over the edge tab, then click **Dictate** to start a voice question. Click again to send it or press **Esc** to cancel.
+2. Let go. While you talk, your voice streams to Sarvam's live speech-to-text (`saaras:v4`, codemix mode), so the transcript is ready right away. Hindi words come back in Devanagari and English words in English. If the live connection fails, Saras uploads the recording instead.
 3. For a regular question, every display is captured once. For an area question, Saras captures only the selected display after you confirm. Saras's own protected windows are left out of captures.
 4. The screenshots and your words go to Claude through the Worker's `/chat` route. Claude replies in the same language mix you used.
 5. Saras speaks the reply with Sarvam text-to-speech (`bulbul:v3`). If Sarvam fails, it falls back to the built-in Windows voice.
@@ -16,7 +16,7 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 
 Saras only looks at your screen when you ask a question. It doesn't record or watch in the background. Area selection captures only after you confirm with **Done** or **Enter**.
 
-The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, **Open chat window**, a **Show board** toggle, **Play board demo**, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Tamil and English replies.
+The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, **Open chat window**, a **Show board** toggle, **Play board demo**, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Hindi and English replies.
 
 ## Live captions and stopping
 
@@ -28,7 +28,7 @@ Press **Esc** while Saras is thinking or speaking to stop the current reply, voi
 
 ## Draw while you ask
 
-This is off by default. Turn on **Draw while talking** in the tray (or set `useScreenDrawing` to `true`). Then, while you hold **Ctrl + Alt**, the mouse draws on the screen. Circle or underline the step you're stuck on while you talk; you don't need to open any menu. When you let go, Saras sends your screenshot plus a copy with your red marks, so "this" and "here" mean what you circled. Your marks stay up during the answer and clear a few seconds after it ends. Mouse clicks while you hold the keys go to the drawing, not the app underneath.
+Hold **Ctrl + Alt**, then tap **D** to turn on drawing for that question. Keep holding **Ctrl + Alt** as you draw and speak. When you let go, Saras sends your screenshot plus a copy with your red marks, so "this" and "here" mean what you circled. Your marks stay up during the answer and clear a few seconds after it ends. Once drawing is on, mouse clicks go to the drawing until you release the keys.
 
 For a sharper, cropped question, **Ask about an area…** (**Ctrl + Alt + Shift + S**) still works as before.
 
@@ -36,7 +36,7 @@ For a sharper, cropped question, **Ask about an area…** (**Ctrl + Alt + Shift 
 
 A teacher writes the working on the board and talks over it. Saras does the same, so maths is never read out as "x cubed minus x squared…".
 
-- **Speech and board are separate.** The voice explains the idea in Tamil/English. The working appears as clean maths (KaTeX) on a small board window. Each step is revealed when Saras starts the sentence about it.
+- **Speech and board are separate.** The voice explains the idea in Hindi/English. The working appears as clean maths (KaTeX) on a small board window. Each step is revealed when Saras starts the sentence about it.
 - **Captions show the formula.** While a maths step is being explained, the caption bubble shows that step rendered as a formula above the spoken words.
 - **Diagrams, animations and 3D.** When a picture explains better, Claude adds a card to the board. It can be an animated force diagram (a plane taking off, a ball thrown up, a block on a slope), a graph that draws itself, or a labelled diagram. With **3D diagrams** turned on in the tray (`useVisual3D`), it can also be a 3D model you can drag to rotate (a cone inside a cylinder, vectors, a molecule). 3D is off by default because those cards take longer to write, which delays the first spoken word. The animation changes phase as Saras speaks, so "now lift increases" happens on screen as you hear it.
 - **Screen marks.** Claude can circle, arrow, box or underline things on your real screen (orange-red marks) as it talks about them. They fade after about 9 seconds.
@@ -90,6 +90,17 @@ Choose **Ask about an area…** from the tray or press **Ctrl + Alt + Shift + S*
 
 In the area overlay, choose the pen, highlighter, circle, or arrow from the toolbar. Marks are red by default, with yellow and blue available. If you draw a selection box too, it defines the crop; otherwise Saras uses the bounds of your marks plus about 40 pixels of padding. Choose **Done** or press **Enter**, then ask by voice or typing. Saras sends both a clean crop and a marked copy, so it can read what is underneath your marks. Use **Ctrl + Z** to undo, **Clear** to remove the marks and selection, and **Esc** to cancel and discard them.
 
+## Try the native Windows app
+
+On Windows with Node.js installed, run:
+
+```powershell
+npm ci
+npm run demo:desktop
+```
+
+This opens the actual Saras desktop app and plays a narrated flight demonstration on the native board. No Worker, API keys, or `.env` file are required for this example. For live questions about your own screen, follow the Windows setup below and run `npm start`.
+
 ## Hackathon submission · Docker Compose
 
 From the repository root, run:
@@ -98,7 +109,7 @@ From the repository root, run:
 docker compose up --build
 ```
 
-Open **http://localhost:8080**. The browser demo includes a 3D rocket launch, 3D gears, a leaf-to-chlorophyll walkthrough, flight forces, and a worked integral. All five play without credentials or an environment file. The bundled examples include prerecorded Sarvam narration and captions. The browser demo does not capture your screen.
+Open **http://localhost:8080**. The browser demo includes a 3D rocket launch, 3D gears, a leaf-to-chlorophyll walkthrough, flight forces, and a worked integral. All five play without credentials or an environment file. The bundled examples include prerecorded Hindi narration from Sarvam and matching captions. The browser demo does not capture your screen.
 
 Optional live questions: copy `.env.example` to `.env`, set `ANTHROPIC_API_KEY` for typed questions and `SARVAM_API_KEY` for microphone transcription, then rerun Compose. Browser microphone access needs localhost or HTTPS. The Windows desktop version below uses its existing `worker/.dev.vars` file and provides the desktop overlay, screen capture, and 3D board.
 
@@ -145,10 +156,9 @@ npm start
 | `useThinking` | `false` | Let Claude think before answering. Smarter on hard questions, but adds seconds before Saras starts talking. |
 | `showSarasAlways` | `true` | If `false`, the buddy only shows up during a conversation. |
 | `useVisual3D` | `false` | Let Claude draw three.js 3D cards on the board. Slower to start talking. Tray: **3D diagrams**. |
-| `useScreenDrawing` | `false` | Holding **Ctrl + Alt** to talk also turns the mouse into a pen on screen (clicks draw instead of clicking). Tray: **Draw while talking**. |
 | `speechToTextModel` | `saaras:v4` | Sarvam speech-to-text model. |
 | `speechToTextMode` | `codemix` | `codemix` keeps English words in English. Other options: `transcribe`, `translit`, `translate`. |
-| `speechToTextLanguageCode` | `ta-IN` | Use `unknown` to auto-detect the language. |
+| `speechToTextLanguageCode` | `hi-IN` | Use `unknown` to auto-detect the language. |
 | `useLiveTranscription` | `true` | Stream your voice to Sarvam while you hold the keys, so the transcript is ready the moment you let go. If that fails, Saras uploads the recording instead. |
 | `textToSpeechModel` | `bulbul:v3` | Sarvam voice model. |
 | `textToSpeechSpeaker` | `shubh` | Sarvam voice name. Others include `priya`, `ritu`, `kavitha`, `gokul`, `vijay`. |

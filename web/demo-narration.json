@@ -1,26 +1,26 @@
 {
   "flight": [
-    "Watch the airplane on the runway. The engines push it forward. Air resistance pushes back. The engines push harder, so the airplane speeds up.",
-    "As the airplane gets faster, its wings generate more lift. Watch the green arrow grow. The airplane is still on the runway while the wings are building lift.",
-    "At takeoff, the pilot raises the nose. The wings generate enough lift for the airplane to leave the runway. Watch the airplane climb."
+    "हवाई जहाज़ को रनवे पर देखिए। इंजन उसे आगे धकेलते हैं और हवा पीछे की ओर खींचती है। इंजन का धक्का ज़्यादा है, इसलिए जहाज़ की रफ़्तार बढ़ती है।",
+    "रफ़्तार बढ़ने पर पंखों से लगने वाला ऊपर की ओर बल बढ़ता है। हरे तीर को बढ़ते हुए देखिए। अभी जहाज़ रनवे पर ही है।",
+    "उड़ान भरते समय पायलट जहाज़ का अगला हिस्सा ऊपर उठाता है। पंखों से इतना ऊपर की ओर बल मिलता है कि जहाज़ ज़मीन छोड़ देता है। अब उसे ऊपर जाते देखिए।"
   ],
   "math": [
-    "Start with the fraction inside the integral. Rather than divide the entire numerator, look for a factor it shares with the denominator.",
-    "Group the first two terms and the last two terms. In the first group, pull out x squared. Both groups now contain the same bracket.",
-    "Pull the shared bracket outside. The numerator is now written as two factors, and the first one matches the denominator.",
-    "Cancel the common factor wherever x is not one. That leaves x squared plus one. Now we can integrate each term separately.",
-    "Use the power rule for x squared. The constant one integrates to x. Add the constant of integration, and the board shows the final answer."
+    "इंटीग्रल के अंदर इस भिन्न को देखिए। सीधे भाग देने के बजाय, ऊपर और नीचे एक जैसा गुणनखंड ढूँढ़ते हैं।",
+    "पहले दो पदों को एक समूह में और आख़िरी दो को दूसरे में रखिए। पहले समूह से एक्स का वर्ग बाहर निकालें। अब दोनों समूहों में एक ही कोष्ठक दिख रहा है।",
+    "उस साझा कोष्ठक को बाहर निकालिए। अब अंश दो गुणनखंडों के गुणनफल के रूप में लिखा है। उनमें से एक ठीक वही है जो हर में है।",
+    "जहाँ एक्स एक के बराबर नहीं है, वहाँ साझा गुणनखंड काट सकते हैं। अब एक्स का वर्ग और एक बचते हैं। दोनों पदों का अलग अलग समाकलन करेंगे।",
+    "एक्स के वर्ग के लिए घात का नियम लगाइए। स्थिर संख्या एक का समाकलन एक्स है। अंत में समाकलन का स्थिरांक जोड़ें। पूरा जवाब बोर्ड पर है।"
   ],
   "rocket": [
-    "This is a space launch. At the start, the rocket is resting on the pad. Its weight pulls down, and the pad supports it.",
-    "At liftoff the rocket throws hot gas downward. The gas pushes the rocket upward. As the rocket climbs, the camera follows it so you can watch the motion from any angle."
+    "यह एक अंतरिक्ष रॉकेट है। शुरुआत में यह अपने प्रक्षेपण मंच पर टिका है। इसका वज़न नीचे की ओर लगता है और मंच इसे सहारा देता है।",
+    "उड़ान भरते समय रॉकेट गर्म गैस नीचे की ओर फेंकता है। उसके जवाब में गैस रॉकेट को ऊपर धकेलती है। कैमरा रॉकेट के साथ ऊपर जाएगा, ताकि आप उसे अलग अलग कोणों से देख सकें।"
   ],
   "leaf": [
-    "Start with a whole leaf. Follow the veins to the highlighted patch. Let's zoom in to see what that patch is made of.",
-    "Now we can see individual leaf cells. The small green structures are chloroplasts. Pick one of them and zoom in again.",
-    "Inside the chloroplast are stacks of thin membranes. Chlorophyll sits in these membranes, where it absorbs light. The plant uses that captured energy in photosynthesis."
+    "पूरे पत्ते से शुरू करते हैं। नसों के बीच जिस हिस्से पर निशान है, उसे देखिए। अब उसी हिस्से को बड़ा करके देखते हैं कि वह किससे बना है।",
+    "अब पत्ते की अलग अलग कोशिकाएँ दिख रही हैं। उनके अंदर की छोटी हरी संरचनाओं को क्लोरोप्लास्ट कहते हैं। इनमें से किसी एक को और बड़ा करके देखते हैं।",
+    "क्लोरोप्लास्ट के अंदर पतली झिल्लियों के ढेर होते हैं। इन्हीं झिल्लियों में क्लोरोफ़िल होता है, जो रोशनी सोखता है। पौधा उस ऊर्जा का इस्तेमाल प्रकाश संश्लेषण में करता है।"
   ],
   "gears": [
-    "Watch the two gears. Their teeth push against each other where they meet, so turning the large gear one way turns the small gear the other way. The small gear has half as many teeth, so it turns twice for each turn of the large gear."
+    "दोनों गियर को देखिए। जहाँ उनके दाँत मिलते हैं, एक गियर दूसरे को धक्का देता है। इसलिए दोनों उलटी दिशाओं में घूमते हैं। छोटे गियर में आधे दाँत हैं, इसलिए बड़े गियर के एक चक्कर में छोटा गियर दो चक्कर लगाता है।"
   ]
 }
