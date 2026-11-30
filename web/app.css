@@ -30,8 +30,8 @@ h1 { max-width: 950px; margin: 0; font: 600 clamp(2.6rem, 6.5vw, 5.3rem)/.99 Geo
 .intro .product-intro { max-width: 76ch; margin: 20px 0 22px; color: #45483f; font-size: 1.08rem; }
 .intro-video { max-width: 900px; aspect-ratio: 16 / 9; margin: 0 0 9px; overflow: hidden; border: 1px solid #d6d0bc; border-radius: 15px; background: #111; box-shadow: 0 14px 38px rgba(33,35,30,.12); }
 .intro-video iframe { width: 100%; height: 100%; border: 0; border-radius: 0; background: #111; }
-.video-note { max-width: 900px; margin: 0 0 18px; padding: 12px 15px; border-left: 3px solid #708b76; border-radius: 0 8px 8px 0; background: #e9eee4; color: #465248; font-size: .91rem; }
-.video-note strong { color: #263d30; }
+.video-note { max-width: 900px; margin: 24px 0 14px; padding: 18px 20px; border: 2px solid #a85a17; border-left: 9px solid #bd4f13; border-radius: 12px; background: #fff0bd; color: #3c2b1c; box-shadow: 0 8px 22px rgba(96,53,18,.14); font-size: 1rem; line-height: 1.55; }
+.video-note strong { display: block; margin-bottom: 5px; color: #762f10; font-size: 1.08rem; }
 .desktop-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
 .desktop-features li { min-height: 126px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,253,247,.68); color: #484a42; font-size: .9rem; }
 .desktop-features strong { color: var(--ink); }
