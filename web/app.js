@@ -80,7 +80,7 @@ async function requestStream(url, options, onProgress) {
     const data = event.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim();
     if (!data) return;
     const message = JSON.parse(data);
-    if (message.progress) onProgress?.(message.progress);
+    if (message.progress || message.events) onProgress?.(message.progress || "", message.events || []);
     if (message.reply) reply = message.reply;
     if (message.error) throw new Error(message.error);
   };
@@ -97,14 +97,171 @@ async function requestStream(url, options, onProgress) {
   return reply;
 }
 
+// ---------- maths and notes, the same way the desktop board draws them ----------
+// Ported from src/board.js so live answers look the same in the browser.
+
+const unicodeToLatex = [
+  [/½/g, "\\tfrac{1}{2}"], [/⅓/g, "\\tfrac{1}{3}"], [/¼/g, "\\tfrac{1}{4}"], [/∞/g, "\\infty "], [/∫/g, "\\int "],
+  [/−/g, "-"], [/×/g, "\\times "], [/·/g, "\\cdot "], [/≤/g, "\\le "], [/≥/g, "\\ge "], [/≠/g, "\\ne "], [/→/g, "\\to "],
+  [/⇒/g, "\\Rightarrow "], [/π/g, "\\pi "], [/√/g, "\\sqrt "],
+  [/([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, (m) => `^{${[...m].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c)).join("")}}`],
+  [/([₀₁₂₃₄₅₆₇₈₉]+)/g, (m) => `_{${[...m].map((c) => "₀₁₂₃₄₅₆₇₈₉".indexOf(c)).join("")}}`],
+];
+const toLatex = (text) => unicodeToLatex.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
+
+function renderMath(element, latex) {
+  try {
+    window.katex.render(toLatex(latex), element, { displayMode: true, throwOnError: true, strict: "ignore", trust: false });
+  } catch {
+    // Show the source rather than nothing if the model wrote invalid LaTeX.
+    element.classList.add("error");
+    element.textContent = latex;
+  }
+}
+
+function appendInlineMath(parent, latex) {
+  const span = document.createElement("span");
+  span.className = "inline-math";
+  try {
+    window.katex.render(toLatex(latex), span, { displayMode: false, throwOnError: true, strict: "ignore", trust: false });
+  } catch {
+    span.replaceChildren();
+    for (const part of String(latex).split(/(\^\{[^}]*\}|_\{[^}]*\}|\^[^\s{]|_[^\s{])/)) {
+      if (!part) continue;
+      const match = part.match(/^([\^_])\{?([^}]*)\}?$/);
+      if (match) {
+        const element = document.createElement(match[1] === "^" ? "sup" : "sub");
+        element.textContent = match[2];
+        span.append(element);
+      } else span.append(document.createTextNode(part));
+    }
+  }
+  parent.append(span);
+}
+
+const mathWordPattern = /[\\^_=+\/()∫∞½⅓¼·×≤≥≠→⇒√⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]|^-?\d+([.,]\d+)?$|^[a-zA-Zα-ωΑ-Ω]$|^d[a-z]$/;
+
+/** A note: $…$ and \( … \) are maths; otherwise maths-looking runs of words are. */
+function renderNote(element, text) {
+  element.replaceChildren();
+  const explicit = /\$([^$]+)\$|\\\((.+?)\\\)/g;
+  if (explicit.test(text)) {
+    explicit.lastIndex = 0;
+    let last = 0;
+    for (const match of text.matchAll(explicit)) {
+      if (match.index > last) element.append(document.createTextNode(text.slice(last, match.index)));
+      appendInlineMath(element, match[1] ?? match[2]);
+      last = match.index + match[0].length;
+    }
+    if (last < text.length) element.append(document.createTextNode(text.slice(last)));
+    return;
+  }
+  if (!/[\\^_=∫∞½⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]/.test(text)) {
+    element.textContent = text;
+    return;
+  }
+  const words = text.split(/(\s+)/);
+  let run = [];
+  let depth = 0;
+  const flush = () => {
+    if (!run.length) return;
+    const joined = run.join("").trim();
+    if (/^[a-zA-Z0-9]$/.test(joined)) element.append(document.createTextNode(run.join("")));
+    else appendInlineMath(element, joined);
+    run = [];
+  };
+  for (const word of words) {
+    if (/^\s+$/.test(word)) {
+      if (run.length) run.push(word);
+      else element.append(document.createTextNode(word));
+      continue;
+    }
+    const core = word.replace(/[,:;.]+$/, "");
+    const tail = word.slice(core.length);
+    if (core && mathWordPattern.test(core)) {
+      for (const character of core) depth += character === "(" ? 1 : character === ")" ? -1 : 0;
+      if (tail && depth > 0) run.push(word);
+      else {
+        run.push(core);
+        if (tail) { flush(); depth = 0; element.append(document.createTextNode(tail)); }
+      }
+    } else {
+      while (run.length && /^\s+$/.test(run[run.length - 1])) element.append(document.createTextNode(run.pop()));
+      flush();
+      depth = 0;
+      element.append(document.createTextNode(word));
+    }
+  }
+  flush();
+}
+
+/** Shrinks an equation that is wider than the board instead of scrolling it. */
+function fitToWidth(step) {
+  const display = step.querySelector(".katex-display");
+  if (!display) return;
+  display.style.fontSize = "";
+  const available = display.clientWidth;
+  const needed = display.scrollWidth;
+  if (available > 0 && needed > available + 1) display.style.fontSize = `${Math.max(0.6, (available / needed) * 0.98).toFixed(3)}em`;
+}
+new ResizeObserver(() => requestAnimationFrame(() => document.querySelectorAll(".steps .step.math").forEach(fitToWidth))).observe(byId("chat"));
+
+// ---------- boards ----------
+
 function resetBoard() {
   steps.replaceChildren();
-  visual.replaceChildren();
+  // Diagrams sit in their own area with Previous / Next view buttons, and a 3D
+  // model gets its own slot below, so a model and its diagrams can share a board.
+  visual.innerHTML = '<nav class="visual-navigation" aria-label="Diagram views" hidden><button type="button" class="previous-view">Previous view</button><span aria-live="polite"></span><button type="button" class="next-view">Next view</button></nav><div class="cards"></div><div class="scene-slot" hidden></div>';
+  const view = { index: 0 };
+  const area = visual;
+  board.view = view;
+  visual.querySelector(".previous-view").addEventListener("click", () => showVisual(view.index - 1, view, area));
+  visual.querySelector(".next-view").addEventListener("click", () => showVisual(view.index + 1, view, area));
   frame = sceneFrame = null;
   pendingScene = [];
 }
 
-// Keeps the finished board in the chat and starts a fresh one below it.
+function showVisual(index, view = board.view, area = visual) {
+  const cards = [...area.querySelectorAll(".card")];
+  if (!cards[index]) return;
+  view.index = index;
+  cards.forEach((card, position) => { card.hidden = position !== index; });
+  const navigation = area.querySelector(".visual-navigation");
+  navigation.hidden = cards.length < 2;
+  navigation.querySelector(".previous-view").disabled = index === 0;
+  navigation.querySelector(".next-view").disabled = index === cards.length - 1;
+  navigation.querySelector("span").textContent = `View ${index + 1} of ${cards.length}`;
+}
+
+// Folds a finished answer down to its title and spoken text. "Show board"
+// opens it again; × removes it from the chat.
+function collapseBoard(section) {
+  if (section.classList.contains("collapsed") || section.querySelector(".board-collapse")) return;
+  section.classList.add("collapsed");
+  const heading = section.querySelector(".board-heading");
+  const controls = document.createElement("div");
+  controls.className = "board-controls";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "board-collapse";
+  toggle.textContent = "Show board";
+  toggle.addEventListener("click", () => {
+    const collapsed = section.classList.toggle("collapsed");
+    toggle.textContent = collapsed ? "Show board" : "Hide board";
+  });
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "board-remove";
+  remove.setAttribute("aria-label", "Remove this answer");
+  remove.title = "Remove this answer";
+  remove.textContent = "×";
+  remove.addEventListener("click", () => section.remove());
+  controls.append(toggle, remove);
+  heading.append(controls);
+}
+
+// Keeps the finished board in the chat, folded, and starts a fresh one below it.
 function newBoard() {
   if (!board.dataset.used) {
     board.dataset.used = "true";
@@ -113,6 +270,7 @@ function newBoard() {
   }
   stop.remove();
   for (const element of board.querySelectorAll("[id]")) element.removeAttribute("id");
+  collapseBoard(board);
   const next = document.createElement("section");
   next.className = "board";
   next.dataset.used = "true";
@@ -139,37 +297,63 @@ function setCaption(said, unsaid = "") {
   scrollChatToEnd();
 }
 
-function showCard(url, name, documentHtml = null) {
-  const card = document.createElement("iframe");
-  card.title = name;
-  card.setAttribute("sandbox", "allow-scripts");
-  if (documentHtml) card.srcdoc = documentHtml;
-  else card.src = url;
-  visual.replaceChildren(card);
-  sceneFrame = null;
-  frame = card;
-  cueIndex = 0;
-  const pending = [];
-  queuedCues = pending;
-  card.addEventListener("load", () => {
-    if (frame !== card) return;
-    for (const cue of pending) card.contentWindow.postMessage(cue, "*");
-    queuedCues = null;
-  });
+function postCue(cardFrame, cue) {
+  cardFrame.contentWindow?.postMessage({ type: "saras-cue", index: cue.index, name: cue.name }, "*");
 }
 
+function showCard(url, name, documentHtml = null) {
+  const card = document.createElement("figure");
+  card.className = "card";
+  if (name) {
+    const label = document.createElement("figcaption");
+    label.className = "card-title";
+    label.textContent = name;
+    card.append(label);
+  }
+  const cardFrame = document.createElement("iframe");
+  cardFrame.title = name || "Diagram";
+  cardFrame.setAttribute("sandbox", "allow-scripts");
+  cardFrame.setAttribute("referrerpolicy", "no-referrer");
+  cardFrame.sarasCues = [];
+  // Cues spoken before the card finished loading are delivered once it loads.
+  cardFrame.addEventListener("load", () => {
+    cardFrame.sarasLoaded = true;
+    cardFrame.sarasCues.forEach((cue) => postCue(cardFrame, cue));
+  });
+  if (documentHtml) cardFrame.srcdoc = documentHtml;
+  else cardFrame.src = url;
+  card.append(cardFrame);
+  const cards = visual.querySelector(".cards");
+  cards.append(card);
+  frame = cardFrame;
+  showVisual(cards.children.length - 1);
+}
+
+// The newest 3D model, so a follow-up ("now take it apart") changes that model
+// instead of starting an empty one.
+let lastScene = null;
+
 function revealScene(command) {
+  const slot = visual.querySelector(".scene-slot");
+  if (!sceneFrame && command.op !== "begin" && lastScene?.frame.isConnected) {
+    sceneFrame = lastScene.frame;
+    pendingScene = lastScene.ready ? null : pendingScene;
+    const earlier = lastScene.board;
+    if (earlier.classList.contains("collapsed")) earlier.querySelector(".board-collapse")?.click();
+    sceneFrame.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
   if (!sceneFrame) {
     sceneFrame = document.createElement("iframe");
     sceneFrame.title = "Interactive 3D model";
     sceneFrame.setAttribute("sandbox", "allow-scripts");
     sceneFrame.className = "scene";
     sceneFrame.src = "/scene";
-    visual.replaceChildren(sceneFrame);
+    slot.replaceChildren(sceneFrame);
     pendingScene = [];
-    frame = null;
+    lastScene = { frame: sceneFrame, board, ready: false };
   }
-  if (command.op === "begin") title.textContent = command.title;
+  if (sceneFrame.parentElement === slot) slot.hidden = false;
+  if (command.op === "begin" && command.title) title.textContent = command.title;
   const message = { type: "scene-command", command };
   if (pendingScene) pendingScene.push(message);
   else sceneFrame.contentWindow.postMessage(message, "*");
@@ -179,29 +363,37 @@ window.addEventListener("message", (event) => {
   if (sceneFrame && event.source === sceneFrame.contentWindow && event.data?.type === "scene-ready") {
     for (const message of pendingScene || []) sceneFrame.contentWindow.postMessage(message, "*");
     pendingScene = null;
+    if (lastScene?.frame === sceneFrame) lastScene.ready = true;
     return;
   }
-  if (event.source !== frame?.contentWindow || event.data?.type !== "saras-resize") return;
+  if (event.data?.type !== "saras-resize") return;
+  // Cards report their content height; fit the frame to it within limits.
+  const cardFrame = [...document.querySelectorAll(".card iframe")].find((item) => item.contentWindow === event.source);
   const height = Number(event.data.height);
-  if (Number.isFinite(height)) frame.style.height = Math.min(620, Math.max(120, height)) + "px";
+  if (cardFrame && Number.isFinite(height)) cardFrame.style.height = Math.min(640, Math.max(120, Math.ceil(height))) + "px";
 });
 
 function reveal(event) {
   if (event.type === "board") title.textContent = event.title || "Saras board";
   if (event.type === "step") {
     const row = document.createElement("li");
-    if (event.kind === "math") window.katex.render(event.content, row, { throwOnError: false });
-    else row.textContent = event.content;
+    row.className = `step ${event.kind === "text" ? "text" : "math"}`;
+    if (event.kind === "text") renderNote(row, String(event.content || ""));
+    else renderMath(row, String(event.content || ""));
+    for (const current of steps.querySelectorAll(".step.current")) current.classList.remove("current");
+    row.classList.add("current");
     steps.append(row);
+    if (event.kind !== "text") requestAnimationFrame(() => fitToWidth(row));
   }
-  if (event.type === "visual") showCard(event.url, event.title || "Diagram", event.document || null);
+  if (event.type === "visual") showCard(event.url, event.title || "", event.document || null);
   if (event.type === "scene") revealScene(event.command);
   if (event.type === "mark") addScreenMarker({ type: "mark", ...event, frameSize: currentFrameSize });
   if (["step", "visual", "scene"].includes(event.type)) scrollChatToEnd();
+  // A [CUE] goes to the newest card, numbered from 0 per card.
   if (event.type === "cue" && frame) {
-    const cue = { type: "saras-cue", index: cueIndex++, name: event.name };
-    if (queuedCues) queuedCues.push(cue);
-    else frame.contentWindow.postMessage(cue, "*");
+    const cue = { index: frame.sarasCues.length, name: String(event.name || "") };
+    frame.sarasCues.push(cue);
+    if (frame.sarasLoaded) postCue(frame, cue);
   }
 }
 
@@ -443,34 +635,49 @@ async function play(load, heading) {
 
   // Live answers are spoken while they are still being written, the way the
   // desktop app does it: each finished sentence is sent to Sarvam at once and
-  // played in order. The board catches up as the speech reaches each step.
-  const live = { text: "", queued: 0, speaking: 0, chain: Promise.resolve(), events: null, revealed: 0, currentFrom: 0 };
+  // played in order. Board steps, diagrams and 3D parts stream in too, and
+  // each appears when the speech reaches it.
+  const speech = { text: "", queued: 0, speaking: 0, chain: Promise.resolve(), events: [], revealed: 0 };
   const revealUpTo = (position) => {
-    while (live.events && live.revealed < live.events.length && live.events[live.revealed].offset <= position) {
-      reveal(live.events[live.revealed++]);
+    while (speech.revealed < speech.events.length && speech.events[speech.revealed].offset <= position) {
+      reveal(speech.events[speech.revealed++]);
     }
   };
   const speakPiece = (from, to) => {
-    const clipPromise = fetchSpeech(live.text.slice(from, to), signal);
-    live.chain = live.chain.then(async () => {
+    const clipPromise = fetchSpeech(speech.text.slice(from, to), signal);
+    speech.chain = speech.chain.then(async () => {
       if (signal.aborted) return;
       revealUpTo(from);
       const clip = await clipPromise;
       if (signal.aborted) return;
-      live.currentFrom = from;
-      live.speaking = to;
-      setCaption(live.text.slice(0, to), live.text.slice(to));
-      await narrate(live.text.slice(from, to), signal, clip ? { ...clip, voiced: true } : null);
+      speech.speaking = to;
+      revealUpTo(from);
+      setCaption(speech.text.slice(0, to), speech.text.slice(to));
+      await narrate(speech.text.slice(from, to), signal, clip ? { ...clip, voiced: true } : null);
     });
   };
-  const onProgress = (text) => {
-    if (signal.aborted || !text.startsWith(live.text.slice(0, live.queued))) return;
-    live.text = text;
-    for (const cut of sentenceCuts(text, live.queued, false)) {
-      speakPiece(live.queued, cut);
-      live.queued = cut;
+  // Queues finished sentences, also breaking at each board event so a step
+  // appears between the sentences around it.
+  const queueSpeech = (finished) => {
+    for (const cut of sentenceCuts(speech.text, speech.queued, finished)) {
+      for (const event of speech.events) {
+        if (event.offset > speech.queued && event.offset < cut) { speakPiece(speech.queued, event.offset); speech.queued = event.offset; }
+      }
+      speakPiece(speech.queued, cut);
+      speech.queued = cut;
     }
-    setCaption(text.slice(0, live.speaking), text.slice(live.speaking));
+  };
+  const onProgress = (text, events) => {
+    if (signal.aborted) return;
+    speech.events.push(...events);
+    if (text.startsWith(speech.text.slice(0, speech.queued))) {
+      speech.text = text;
+      queueSpeech(false);
+    }
+    // Anything at or before the sentence being spoken appears straight away,
+    // so a 3D model assembles part by part while Saras talks about it.
+    revealUpTo(speech.speaking);
+    setCaption(speech.text.slice(0, speech.speaking), speech.text.slice(speech.speaking));
     status.textContent = "Saras is thinking…";
   };
 
@@ -497,25 +704,20 @@ async function play(load, heading) {
       return;
     }
 
-    // The full answer is in. Keep what is already queued, and queue the rest,
-    // also breaking at each board step so steps appear as they are reached.
-    if (!reply.speakable.startsWith(live.text.slice(0, live.queued))) live.queued = 0;
-    live.text = reply.speakable;
-    live.events = reply.events;
-    revealUpTo(live.currentFrom);
-    let from = live.queued;
-    const stepOffsets = reply.events.map((event) => event.offset).filter((offset) => offset > from);
-    for (const cut of sentenceCuts(live.text, from, true)) {
-      for (const stepOffset of stepOffsets) {
-        if (stepOffset > from && stepOffset < cut) { speakPiece(from, stepOffset); from = stepOffset; }
-      }
-      speakPiece(from, cut);
-      from = cut;
-    }
-    await live.chain;
+    // The full answer is in. Keep what was streamed and queue the rest.
+    speech.events = reply.eventsStart === undefined
+      ? reply.events
+      : speech.events.slice(0, reply.eventsStart).concat(reply.events);
+    if (reply.history) rememberExchange(heading, reply.history);
+    if (!reply.speakable.startsWith(speech.text.slice(0, speech.queued))) speech.queued = 0;
+    speech.text = reply.speakable;
+    revealUpTo(speech.speaking);
+    queueSpeech(true);
+    await speech.chain;
     if (signal.aborted) return;
     revealUpTo(Infinity);
-    setCaption(live.text);
+    setCaption(speech.text);
+    status.textContent = "";
     if (reply.pointing?.coordinate) addScreenMarker({ type: "point", ...reply.pointing, frameSize: reply.frameSize });
   } catch (error) {
     if (!signal.aborted) {
@@ -527,6 +729,21 @@ async function play(load, heading) {
   }
 }
 
+// Recent questions and compact answers, sent with each new question so
+// follow-ups ("rotate it", "why that step?") work like in the desktop app.
+let conversation = [];
+function rememberExchange(question, answer) {
+  conversation = [...conversation, { question, answer }].slice(-6);
+}
+
+// 3D models take longer to write, so like the desktop tray option they are a
+// choice. The choice is remembered on this device.
+const threeDToggle = byId("three-d");
+try { threeDToggle.checked = localStorage.getItem("saras-3d") === "on"; } catch {}
+threeDToggle.addEventListener("change", () => {
+  try { localStorage.setItem("saras-3d", threeDToggle.checked ? "on" : "off"); } catch {}
+});
+
 function ask(question, image) {
   clearScreenMarkers();
   currentFrameSize = null;
@@ -534,7 +751,7 @@ function ask(question, image) {
     signal,
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question, ...(frameImage ? { image: { base64: frameImage.base64, width: frameImage.width, height: frameImage.height } } : {}) }),
+    body: JSON.stringify({ question, threeD: threeDToggle.checked, history: conversation, ...(frameImage ? { image: { base64: frameImage.base64, width: frameImage.width, height: frameImage.height } } : {}) }),
   }, onProgress);
   return play(async (signal, onProgress) => {
     try {
@@ -662,6 +879,28 @@ window.addEventListener("keyup", (event) => {
   if (event.code !== "Space" || !spaceHoldActive) return;
   event.preventDefault();
   spaceHoldActive = false;
+  void endVoiceHold();
+});
+
+// Hold Ctrl + Alt to talk, the same keys as the desktop app. Browsers only see
+// keys while this page is focused, so it works when the tab is in front.
+// Skipped while typing, where Ctrl + Alt can be AltGr for a character.
+let chordHoldActive = false;
+window.addEventListener("keydown", (event) => {
+  if (chordHoldActive || !event.ctrlKey || !event.altKey || !["Control", "Alt", "AltGraph"].includes(event.key)) return;
+  if (isTypingTarget(event.target)) return;
+  event.preventDefault();
+  chordHoldActive = true;
+  void beginVoiceHold();
+});
+window.addEventListener("keyup", (event) => {
+  if (!chordHoldActive || !["Control", "Alt", "AltGraph"].includes(event.key)) return;
+  chordHoldActive = false;
+  void endVoiceHold();
+});
+window.addEventListener("blur", () => {
+  if (!chordHoldActive) return;
+  chordHoldActive = false;
   void endVoiceHold();
 });
 

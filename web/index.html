@@ -74,7 +74,8 @@ SARVAM_API_KEY=your_sarvam_key</code></pre>
         <button id="send" type="submit" disabled>Ask</button>
         <button id="record" class="hold-to-talk" type="button" disabled>Hold to talk</button>
       </div>
-      <p class="hold-hint">Hold the button or Space while speaking. Release to send.</p>
+      <label class="three-d-toggle"><input id="three-d" type="checkbox"> 3D models <span>Saras builds an interactive 3D model when it helps. Answers take a little longer.</span></label>
+      <p class="hold-hint">Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, Space, or the button while speaking. Release to send.</p>
       <p id="status" role="status">Checking live features…</p>
     </form>
     <form id="access-gate" class="access-gate" hidden>
