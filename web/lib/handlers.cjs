@@ -2,7 +2,7 @@ const { createHash, createHmac, timingSafeEqual, randomUUID } = require("node:cr
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { parseReply } = require("../../src/visuals/replyParser");
+const { parseReply, compactReplyForHistory } = require("../../src/visuals/replyParser");
 const { parsePointingCoordinates } = require("../../src/pointParsing");
 const demoNarration = require("../demo-narration.json");
 const additionalDemos = require("../additional-demos.cjs");
@@ -174,28 +174,33 @@ function inlineCardDocument(html, katex, helper) {
   return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>body{margin:12px;font:15px system-ui;color:#222620}canvas,svg{max-width:100%;height:auto}</style><script>${inlineScript(katex)}</script><script>${inlineScript(helper)}</script><body>${html}</body>`;
 }
 
-async function prepareReply(reply, { inlineCards = false } = {}) {
-  const parsed = parseReply(reply, { final: true });
+let cardLibraries;
+function loadCardLibraries() {
+  cardLibraries ||= Promise.all([
+    fs.readFile(path.join(ROOT, "src/visuals/cardlib/saras-draw.js"), "utf8"),
+    fs.readFile(path.join(ROOT, "node_modules/katex/dist/katex.min.js"), "utf8"),
+  ]);
+  return cardLibraries;
+}
+
+// Turns a parsed visual's HTML into something the page can frame: a whole
+// sandboxed document (Vercel, where instances share no memory) or a /card URL.
+async function prepareEvent(event, inlineCards) {
+  if (event.type !== "visual") return event;
+  const { html, ...metadata } = event;
   if (inlineCards) {
-    const [helper, katex] = await Promise.all([
-      fs.readFile(path.join(ROOT, "src/visuals/cardlib/saras-draw.js"), "utf8"),
-      fs.readFile(path.join(ROOT, "node_modules/katex/dist/katex.min.js"), "utf8"),
-    ]);
-    parsed.events = parsed.events.map((event) => {
-      if (event.type !== "visual") return event;
-      const { html, ...metadata } = event;
-      return { ...metadata, document: inlineCardDocument(html, katex, helper) };
-    });
-  } else {
-    parsed.events = parsed.events.map((event) => {
-      if (event.type !== "visual") return event;
-      const { html, ...metadata } = event;
-      const id = randomUUID();
-      cards.set(id, html);
-      if (cards.size > 120) cards.delete(cards.keys().next().value);
-      return { ...metadata, url: "/card/" + id };
-    });
+    const [helper, katex] = await loadCardLibraries();
+    return { ...metadata, document: inlineCardDocument(html, katex, helper) };
   }
+  const id = randomUUID();
+  cards.set(id, html);
+  if (cards.size > 120) cards.delete(cards.keys().next().value);
+  return { ...metadata, url: "/card/" + id };
+}
+
+async function prepareReply(reply, { inlineCards = false, skipEvents = 0 } = {}) {
+  const parsed = parseReply(reply, { final: true });
+  parsed.events = await Promise.all(parsed.events.slice(skipEvents).map((event) => prepareEvent(event, inlineCards)));
   const pointing = parsePointingCoordinates(parsed.pointTag);
   return {
     ...parsed,
@@ -213,6 +218,7 @@ async function streamAskResult(result, res, image, inlineCards) {
   const emit = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
   let text = "";
   let pending = "";
+  let sentEvents = 0;
   // A Hindi letter can be split across two network chunks, so decode as a stream.
   const decoder = new TextDecoder();
   for await (const chunk of result.body) {
@@ -226,7 +232,13 @@ async function streamAskResult(result, res, image, inlineCards) {
       try { parsed = JSON.parse(data); } catch { continue; }
       if (parsed.type === "content_block_delta" && typeof parsed.delta?.text === "string") {
         text += parsed.delta.text;
-        emit({ progress: parseReply(text).speakable });
+        // Send board steps, diagrams and 3D parts the moment each one is
+        // complete, like the desktop app, so the page can show them as the
+        // voice reaches them instead of after the whole answer.
+        const partial = parseReply(text);
+        const events = await Promise.all(partial.events.slice(sentEvents).map((item) => prepareEvent(item, inlineCards)));
+        sentEvents = partial.events.length;
+        emit(events.length ? { progress: partial.speakable, events } : { progress: partial.speakable });
       }
     }
   }
@@ -239,7 +251,9 @@ async function streamAskResult(result, res, image, inlineCards) {
       } catch {}
     }
   }
-  emit({ reply: { ...await prepareReply(text, { inlineCards }), frameSize: image ? { width: image.width, height: image.height } : null } });
+  // Events already streamed are not sent again; the page keeps its copies.
+  const reply = await prepareReply(text, { inlineCards, skipEvents: sentEvents });
+  emit({ reply: { ...reply, eventsStart: sentEvents, history: compactReplyForHistory(text).trim(), frameSize: image ? { width: image.width, height: image.height } : null } });
   res.end();
 }
 
@@ -248,7 +262,7 @@ async function handleAsk(req, res, env, inlineCards, rateLimitEnabled, streaming
   const body = await parseRequestBody(req);
   if (body.error) return sendJson(res, body.error.status, { error: body.error.message });
   if (!env.ANTHROPIC_API_KEY) return sendJson(res, 503, { error: "key not set" });
-  const { question, image } = body.value || {};
+  const { question, image, threeD, history } = body.value || {};
   if (typeof question !== "string" || !question.trim() || question.length > MAX_QUESTION_LENGTH) {
     return sendJson(res, 400, { error: "Enter a question under 4,000 characters." });
   }
@@ -261,8 +275,22 @@ async function handleAsk(req, res, env, inlineCards, rateLimitEnabled, streaming
     content.push({ type: "text", text: imageLabel(image) });
   }
   content.push({ type: "text", text: question });
+  // Earlier questions in this chat, so follow-ups ("now rotate it", "why?")
+  // work like they do in the desktop app.
+  const messages = [];
+  let historyCharacters = 0;
+  for (const exchange of (Array.isArray(history) ? history : []).slice(-6)) {
+    if (typeof exchange?.question !== "string" || typeof exchange?.answer !== "string") continue;
+    if (!exchange.question.trim() || !exchange.answer.trim()) continue;
+    historyCharacters += exchange.question.length + exchange.answer.length;
+    if (historyCharacters > 60000) break;
+    messages.push({ role: "user", content: exchange.question.slice(0, MAX_QUESTION_LENGTH) });
+    messages.push({ role: "assistant", content: exchange.answer });
+  }
+  messages.push({ role: "user", content });
   const model = env.SARAS_MODEL || "claude-sonnet-5-5";
-  const chatRequest = { model, max_tokens: 6000, stream: streaming, system: buildSystemPrompt(), messages: [{ role: "user", content }] };
+  const system = buildSystemPrompt({ allowThreeD: threeD === true });
+  const chatRequest = { model, max_tokens: 8000, stream: streaming, system, messages };
   // Same as the desktop app: Sonnet 5.5 thinks by default, which delays the
   // first word by half a minute, so only let it think between tool calls.
   if (/sonnet-5-5/.test(model)) chatRequest.thinking = { type: "between_tools" };
@@ -273,6 +301,7 @@ async function handleAsk(req, res, env, inlineCards, rateLimitEnabled, streaming
   const text = message.content.filter((item) => item.type === "text").map((item) => item.text).join("");
   return sendJson(res, 200, {
     ...await prepareReply(text, { inlineCards }),
+    history: compactReplyForHistory(text).trim(),
     frameSize: image ? { width: image.width, height: image.height } : null,
   });
 }
