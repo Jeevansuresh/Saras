@@ -1,6 +1,6 @@
 {
   "workerBaseURL": "http://127.0.0.1:8787",
-  "model": "claude-opus-5-5",
+  "model": "claude-sonnet-5-5",
   "effort": "low",
   "showSarasAlways": true,
   "speechToTextModel": "saaras:v4",

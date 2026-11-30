@@ -53,7 +53,7 @@ const defaultConfiguration = {
   // Local `wrangler dev` by default. Point this at your deployed
   // https://<name>.<subdomain>.workers.dev URL once the Worker is deployed.
   workerBaseURL: "http://127.0.0.1:8787",
-  model: "claude-opus-5-5",
+  model: "claude-sonnet-5-5",
   // Low effort keeps voice replies snappy.
   effort: "low",
   // Extended thinking adds seconds before the first word; off for voice.
