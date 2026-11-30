@@ -6,7 +6,7 @@
 //  hook (hold Ctrl + Alt), screen capture, the Claude request, and the
 //  pipeline that ties them together:
 //
-//    hold Ctrl+Alt → record mic → release → Sarvam speech-to-text (Tamil +
+//    hold Ctrl+Alt → record mic → release → Sarvam speech-to-text (Hindi +
 //    English) → screenshot all displays → Claude → speak the reply with
 //    Sarvam text-to-speech (Windows voice as fallback) → fly the blue buddy
 //    to [POINT:x,y]. All network calls go through the Worker.
@@ -65,16 +65,16 @@ const defaultConfiguration = {
   // Holding Ctrl + Alt to talk also turns the mouse into a pen on screen.
   // Off by default, because mouse clicks then draw instead of clicking.
   useScreenDrawing: false,
-  // Sarvam speech-to-text: saaras:v4 in codemix mode keeps Tamil words in
-  // Tamil script and English words in English ("unknown" = auto-detect).
+  // Sarvam speech-to-text: saaras:v4 in codemix mode keeps Hindi words in
+  // Devanagari and English words in English ("unknown" = auto-detect).
   speechToTextModel: "saaras:v4",
   speechToTextMode: "codemix",
-  speechToTextLanguageCode: "ta-IN",
+  speechToTextLanguageCode: "hi-IN",
   // Stream the mic to Sarvam real-time speech-to-text while the keys are held,
   // so the transcript is ready right after release. The WAV upload stays as
   // the fallback.
   useLiveTranscription: true,
-  // Sarvam text-to-speech (bulbul). Replies with Tamil script use ta-IN,
+  // Sarvam text-to-speech (bulbul). Devanagari uses hi-IN, Tamil script uses ta-IN,
   // English-only replies use en-IN.
   textToSpeechModel: "bulbul:v3",
   textToSpeechSpeaker: "shubh",
@@ -1078,7 +1078,10 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
     model: configuration.model,
     max_tokens: 8000,
     stream: true,
-    system: buildSystemPrompt({ allowThreeD: configuration.useVisual3D }),
+    system: buildSystemPrompt({
+      allowThreeD: configuration.useVisual3D,
+      languageCode: configuration.speechToTextLanguageCode,
+    }),
     output_config: { effort: configuration.effort },
     messages,
   };
@@ -1143,6 +1146,7 @@ async function streamClaudeResponse({ labeledImages, userPrompt, abortSignal, se
 
 // Sarvam accepts up to 2,500 characters per request; stay well under it.
 const maximumTextToSpeechCharactersPerRequest = 1500;
+const hindiScriptPattern = /\p{Script=Devanagari}/u;
 const tamilScriptPattern = /[஀-௿]/;
 
 /** Splits a reply into sentence-aligned chunks under the per-request limit. */
@@ -1685,8 +1689,9 @@ function createStreamingSpeaker(responseAbortSignal, turnId, onVisualEvent = () 
       chunkRanges.push({ rawStart, rawEnd, captionStart: spokenText.length, captionEnd: spokenText.length });
       return;
     }
-    // Once any Tamil appears, stay on the Tamil voice for the rest of the reply.
-    if (tamilScriptPattern.test(textChunk)) languageCode = "ta-IN";
+    // Keep the chosen Indian-language voice across short code-mixed chunks.
+    if (hindiScriptPattern.test(textChunk)) languageCode = "hi-IN";
+    else if (tamilScriptPattern.test(textChunk)) languageCode = "ta-IN";
     const chunkLanguageCode = languageCode || "en-IN";
     const captionStart = spokenText ? spokenText.length + 1 : 0;
     spokenText = spokenText ? `${spokenText} ${textChunk}` : textChunk;

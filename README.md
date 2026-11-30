@@ -6,8 +6,8 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 
 ## How it works
 
-1. Hold **Ctrl + Alt** and talk in Tamil, English, or a mix. The buddy shows a live waveform on the left edge while it records. Hover over the edge tab, then click **Dictate** to start a voice question. Click again to send it or press **Esc** to cancel.
-2. Let go. While you talk, your voice streams to Sarvam's live speech-to-text (`saaras:v4`, codemix mode), so the transcript is ready right away. Tamil words come back in Tamil script and English words in English. If the live connection fails, Saras uploads the recording instead.
+1. Hold **Ctrl + Alt** and talk in Hindi, English, or a mix. The buddy shows a live waveform on the left edge while it records. Hover over the edge tab, then click **Dictate** to start a voice question. Click again to send it or press **Esc** to cancel.
+2. Let go. While you talk, your voice streams to Sarvam's live speech-to-text (`saaras:v4`, codemix mode), so the transcript is ready right away. Hindi words come back in Devanagari and English words in English. If the live connection fails, Saras uploads the recording instead.
 3. For a regular question, every display is captured once. For an area question, Saras captures only the selected display after you confirm. Saras's own protected windows are left out of captures.
 4. The screenshots and your words go to Claude through the Worker's `/chat` route. Claude replies in the same language mix you used.
 5. Saras speaks the reply with Sarvam text-to-speech (`bulbul:v3`). If Sarvam fails, it falls back to the built-in Windows voice.
@@ -16,7 +16,7 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 
 Saras only looks at your screen when you ask a question. It doesn't record or watch in the background. Area selection captures only after you confirm with **Done** or **Enter**.
 
-The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, **Open chat window**, a **Show board** toggle, **Play board demo**, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Tamil and English replies.
+The tray icon has: **Ask by typing…** (works with no mic), **Ask about an area…**, a Show Saras toggle, a Show captions toggle, **Open chat window**, a **Show board** toggle, **Play board demo**, a model picker (Opus 5.5 or Sonnet 5.5), Clear conversation, and Quit. Live captions follow speech, including Hindi and English replies.
 
 ## Live captions and stopping
 
@@ -36,7 +36,7 @@ For a sharper, cropped question, **Ask about an area…** (**Ctrl + Alt + Shift 
 
 A teacher writes the working on the board and talks over it. Saras does the same, so maths is never read out as "x cubed minus x squared…".
 
-- **Speech and board are separate.** The voice explains the idea in Tamil/English. The working appears as clean maths (KaTeX) on a small board window. Each step is revealed when Saras starts the sentence about it.
+- **Speech and board are separate.** The voice explains the idea in Hindi or English. The working appears as clean maths (KaTeX) on a small board window. Each step is revealed when Saras starts the sentence about it.
 - **Captions show the formula.** While a maths step is being explained, the caption bubble shows that step rendered as a formula above the spoken words.
 - **Diagrams, animations and 3D.** When a picture explains better, Claude adds a card to the board. It can be an animated force diagram (a plane taking off, a ball thrown up, a block on a slope), a graph that draws itself, or a labelled diagram. With **3D diagrams** turned on in the tray (`useVisual3D`), it can also be a 3D model you can drag to rotate (a cone inside a cylinder, vectors, a molecule). 3D is off by default because those cards take longer to write, which delays the first spoken word. The animation changes phase as Saras speaks, so "now lift increases" happens on screen as you hear it.
 - **Screen marks.** Claude can circle, arrow, box or underline things on your real screen (orange-red marks) as it talks about them. They fade after about 9 seconds.

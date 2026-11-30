@@ -11,6 +11,16 @@ test("3D is off by default: no three.js instructions", () => {
   assert.equal(buildSystemPrompt({ allowThreeD: false }), prompt);
 });
 
+test("Hindi is the default teaching language and Tamil remains configurable", () => {
+  const hindi = buildSystemPrompt();
+  const tamil = buildSystemPrompt({ languageCode: "ta-IN" });
+  assert.equal(hindi, buildSystemPrompt({ languageCode: "hi-IN" }));
+  assert.match(hindi, /the default language is Hindi/);
+  assert.match(hindi, /write Hindi words in Devanagari/);
+  assert.match(tamil, /the default language is Tamil/);
+  assert.match(tamil, /Write Tamil words in Tamil script/);
+});
+
 test("allowThreeD adds progressive scene instructions", () => {
   const prompt = buildSystemPrompt({ allowThreeD: true });
   assert.ok(prompt.includes("[SCENE]"));
@@ -45,7 +55,7 @@ test("physical explanations pair the subject and its motion with formulas by def
 
 test("the integral example in the prompt opens with speech, before its board", () => {
   const prompt = buildSystemPrompt();
-  const start = prompt.indexOf('"இந்த integral');
+  const start = prompt.indexOf('"इस इंटीग्रल');
   assert.ok(start > 0, "example found");
   const example = prompt.slice(start + 1, prompt.indexOf("[POINT:none]", start) + "[POINT:none]".length);
   const { speakable, events } = parseReply(example, { final: true });
