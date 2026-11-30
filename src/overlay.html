@@ -7,10 +7,55 @@
     <style>
       html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; }
       canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+      #voiceDock {
+        position: fixed; top: 50%; left: 0; transform: translateY(-50%);
+        width: 28px; height: 44px; padding: 0; border: 0; background: rgba(0,0,0,0.01);
+        color: #fafafa; cursor: pointer; font: 500 12px "Segoe UI", sans-serif;
+      }
+      #voiceDock:disabled { opacity: 1; cursor: default; }
+      .dock-face {
+        height: 100%; width: 6px; display: grid; place-items: center;
+        box-sizing: border-box; border: 1px solid #ffffff30; border-left: 0;
+        border-radius: 0 9px 9px 0; background: #111; transition: width 140ms ease;
+      }
+      #voiceDock:hover .dock-face, #voiceDock:focus-visible .dock-face,
+      #voiceDock:not([data-state="idle"]) .dock-face { width: 28px; }
+      .dock-icon { width: 15px; height: 15px; opacity: 0; }
+      #voiceDock:hover .dock-icon, #voiceDock:focus-visible .dock-icon { opacity: 1; }
+      #voiceDock:not([data-state="idle"]) .dock-icon { display: none; }
+      .dock-label {
+        position: absolute; left: 35px; top: 50%; transform: translateY(-50%);
+        white-space: nowrap; padding: 5px 8px; border-radius: 6px;
+        background: #111; border: 1px solid #ffffff30; opacity: 0;
+        pointer-events: none; transition: opacity 120ms ease;
+      }
+      #voiceDock:hover .dock-label, #voiceDock:focus-visible .dock-label { opacity: 1; }
+      .dock-wave { display: none; align-items: center; gap: 2px; }
+      .dock-wave i { width: 2px; height: var(--level, 3px); border-radius: 2px; background: currentColor; }
+      #voiceDock[data-state="listening"] .dock-wave, #voiceDock[data-state="responding"] .dock-wave { display: flex; }
+      #voiceDock[data-state="processing"] .dock-face::after {
+        content: ""; width: 9px; height: 9px; border: 1px solid #ffffff40;
+        border-top-color: currentColor; border-radius: 50%; animation: spin 750ms linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        .dock-face, .dock-label { transition: none; }
+        #voiceDock[data-state="processing"] .dock-face::after { animation: none; }
+      }
     </style>
   </head>
   <body>
     <canvas id="buddyCanvas"></canvas>
+    <button id="voiceDock" type="button" data-state="idle" aria-label="Dictate" hidden>
+      <span class="dock-face" aria-hidden="true">
+        <svg class="dock-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+          <rect x="6" y="2" width="4" height="7" rx="2"/>
+          <path d="M4 7.5a4 4 0 0 0 8 0M8 11.5V14"/>
+        </svg>
+        <span class="dock-wave"><i></i><i></i><i></i><i></i><i></i></span>
+      </span>
+      <span class="dock-label" aria-hidden="true">Dictate · Ctrl + Alt</span>
+    </button>
     <script src="overlay.js"></script>
   </body>
 </html>

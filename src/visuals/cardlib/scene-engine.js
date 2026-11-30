@@ -53,11 +53,11 @@ style.textContent = `
      stroke in the part's colour; the leader line ends in a dot of that colour. */
   .tag { position:absolute; left:0; top:0; padding:4px 10px 5px; border:1px solid #1f2430; border-radius:8px;
     background:#ffffff; font:500 14px/1.25 ${LABEL_FONT}; color:#1f2430; white-space:nowrap;
-    box-shadow:0 2px 6px rgba(31,36,48,.12); transition:opacity 200ms ease, transform 200ms ease; will-change:transform; }
+    box-shadow:0 2px 6px rgba(31,36,48,.12); max-width:calc(100% - 16px); overflow:hidden; text-overflow:ellipsis; }
   .tag span { background:linear-gradient(transparent 58%, var(--mark) 58%, var(--mark) 92%, transparent 92%); padding:0 2px; }
   .tag.hot { background:#1f2430; color:#ffffff; }
   .tag.hot span { background:none; }
-  .tag.hidden { opacity:0; }
+  .tag.hidden { visibility:hidden; }
   .footer { display:flex; align-items:center; justify-content:space-between; height:28px; padding:0 8px 0 12px;
     background:#fffdf9; border-top:1px solid #ebe5d8; font:12px/1.3 Bahnschrift, "Segoe UI", sans-serif; color:#8a8f99; }
   .reset { padding:2px 8px; border:0; border-radius:6px; background:transparent; color:#3a3a3a; font:inherit; cursor:pointer; }
@@ -990,10 +990,6 @@ function layoutLabels() {
     rect.left = Math.min(rect.left, s.x); rect.right = Math.max(rect.right, s.x);
     rect.top = Math.min(rect.top, s.y); rect.bottom = Math.max(rect.bottom, s.y);
   }
-  const center = { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
-  const halfW = Math.max(20, (rect.right - rect.left) / 2) * 0.8;
-  const halfH = Math.max(20, (rect.bottom - rect.top) / 2) * 0.8;
-
   const items = [];
   for (const [id, entry] of labels) {
     const holder = parts.get(entry.partId);
@@ -1008,57 +1004,47 @@ function layoutLabels() {
     } else if (visible) {
       anchor = toScreen(meshBox(holder).getCenter(new THREE.Vector3()));
     }
-    if (!anchor || anchor.behind) { entry.element.classList.add("hidden"); entry.line.style.display = entry.dot.style.display = "none"; continue; }
+    if (!anchor || anchor.behind || anchor.x < 0 || anchor.x > width || anchor.y < 0 || anchor.y > height) { entry.element.classList.add("hidden"); entry.line.style.display = entry.dot.style.display = "none"; continue; }
     entry.element.classList.remove("hidden");
     entry.line.style.display = entry.dot.style.display = "";
     const w = entry.element.offsetWidth || 80;
     const h = entry.element.offsetHeight || 28;
-    let dx = anchor.x - center.x;
-    let dy = anchor.y - center.y;
-    if (Math.hypot(dx, dy) < 4) { dx = 0; dy = -1; }
-    // Parts lined up on a tall, thin model would stack labels on one line:
-    // send them out to alternating sides instead.
-    if (Math.abs(dx) < Math.abs(dy) * 0.35) {
-      const side = items.length % 2 === 0 ? 1 : -1;
-      dx = side * Math.max(Math.abs(dy), 30);
-      dy *= 0.35;
-    }
-    // Lean toward up/down: there is more room above and below than at the sides.
-    const length = Math.hypot(dx, dy);
-    dx /= length; dy /= length;
-    // Distance from the centre to the (shrunk) model ellipse along this ray, plus a gap.
-    const reach = 1 / Math.sqrt((dx * dx) / (halfW * halfW) + (dy * dy) / (halfH * halfH));
-    const gap = 26 + Math.abs(dx) * w / 2 + Math.abs(dy) * h / 2;
-    items.push({ id, entry, anchor, w, h, x: center.x + dx * (reach + gap) - w / 2, y: center.y + dy * (reach + gap) - h / 2 });
+    items.push({ id, entry, anchor, w, h });
   }
 
-  const clampItem = (it) => {
-    it.x = Math.max(margin, Math.min(width - margin - it.w, it.x));
-    it.y = Math.max(margin, Math.min(height - margin - it.h, it.y));
-  };
-  items.forEach(clampItem);
-  // Push overlapping labels apart along the smaller overlap.
-  for (let pass = 0; pass < 80; pass += 1) {
-    let moved = false;
-    for (let i = 0; i < items.length; i += 1) for (let j = i + 1; j < items.length; j += 1) {
-      const a = items[i], b = items[j];
-      const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) + 6;
-      const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) + 4;
-      if (overlapX <= 0 || overlapY <= 0) continue;
-      moved = true;
-      if (overlapX < overlapY * 1.6) {
-        const shift = overlapX / 2 * (a.x + a.w / 2 < b.x + b.w / 2 ? -1 : 1);
-        a.x += shift; b.x -= shift;
-      } else {
-        const shift = overlapY / 2 * (a.y + a.h / 2 < b.y + b.h / 2 ? -1 : 1);
-        a.y += shift; b.y -= shift;
-      }
-      clampItem(a); clampItem(b);
-    }
-    if (!moved) break;
-  }
-
+  const gap = 6;
+  const placed = [];
+  const overlaps = (a, b) => a.x < b.x + b.w + gap && a.x + a.w + gap > b.x
+    && a.y < b.y + b.h + gap && a.y + a.h + gap > b.y;
+  // Give the selected part first pick of the available space.
+  items.sort((a, b) => Number(b.id === hotId) - Number(a.id === hotId) || a.anchor.y - b.anchor.y);
   for (const it of items) {
+    const preferredY = Math.round(Math.max(margin, Math.min(height - margin - it.h, it.anchor.y - it.h / 2)));
+    const left = Math.floor(rect.left - it.w - 14);
+    const right = Math.ceil(rect.right + 14);
+    const sidePositions = it.anchor.x <= (rect.left + rect.right) / 2 ? [left, right] : [right, left];
+    const candidates = [];
+    for (const x of sidePositions) {
+      if (x < margin || x + it.w > width - margin) continue;
+      for (let y = margin; y + it.h <= height - margin; y += it.h + gap) candidates.push({ x, y });
+      candidates.push({ x, y: preferredY });
+    }
+    const preferredX = Math.round(Math.max(margin, Math.min(width - margin - it.w, it.anchor.x - it.w / 2)));
+    for (const y of [Math.floor(rect.top - it.h - 14), Math.ceil(rect.bottom + 14)]) {
+      if (y < margin || y + it.h > height - margin) continue;
+      for (let x = margin; x + it.w <= width - margin; x += it.w + gap) candidates.push({ x, y });
+      candidates.push({ x: preferredX, y });
+    }
+    candidates.sort((a, b) => Math.hypot(a.x + it.w / 2 - it.anchor.x, a.y - preferredY)
+      - Math.hypot(b.x + it.w / 2 - it.anchor.x, b.y - preferredY));
+    const slot = candidates.find(({ x, y }) => !placed.some((other) => overlaps({ ...it, x, y }, other)));
+    if (!slot) {
+      it.entry.element.classList.add("hidden");
+      it.entry.line.style.display = it.entry.dot.style.display = "none";
+      continue;
+    }
+    Object.assign(it, slot);
+    placed.push(it);
     const { element, line, dot } = it.entry;
     element.style.transform = `translate(${Math.round(it.x)}px, ${Math.round(it.y)}px)`;
     element.classList.toggle("hot", it.id === hotId);
@@ -1103,8 +1089,9 @@ function focusOn(id) {
     const target = fitTarget([holder], true, direction);
     if (!target) return;
     autoFit = false;
-    setCameraRange(target.distance);
-    glideCamera(target.center.clone().addScaledVector(direction, target.distance), target.center);
+    const distance = target.distance * 1.2;
+    setCameraRange(distance);
+    glideCamera(target.center.clone().addScaledVector(direction, distance), target.center);
     return;
   }
   const box = meshBox(holder);

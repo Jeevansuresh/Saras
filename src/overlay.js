@@ -1,4 +1,4 @@
-// Renders the blue buddy for one display. The main process computes the
+// Renders the black buddy for one display. The main process computes the
 // buddy's global position every frame; this overlay subtracts its own
 // display origin and draws, so the buddy moves seamlessly across monitors.
 
@@ -9,14 +9,18 @@ const displayOriginY = Number(queryParameters.get("originY") || 0);
 const buddyCanvas = document.getElementById("buddyCanvas");
 const drawingContext = buddyCanvas.getContext("2d");
 
-const buddyBlue = "#3b82f6";
-const buddyBlueGlow = "rgba(59, 130, 246, 0.55)";
-const bubbleBackground = "rgba(17, 24, 39, 0.92)";
+const buddyColor = "#111111";
+const buddyGlow = "rgba(0, 0, 0, 0.28)";
+const bubbleBackground = "rgba(17, 17, 17, 0.92)";
 const bubbleText = "#f9fafb";
 
 let latestFrame = null;
 let smoothedAudioLevel = 0;
-const waveformBarHistory = new Array(7).fill(0);
+const voiceDock = document.getElementById("voiceDock");
+const dockLabel = voiceDock.querySelector(".dock-label");
+const dockBars = [...voiceDock.querySelectorAll(".dock-wave i")];
+const waveformBarHistory = new Array(dockBars.length).fill(0);
+voiceDock.addEventListener("click", () => window.saras.send("dock-dictate"));
 let previousVoiceState = "idle";
 
 function resizeCanvasToWindow() {
@@ -46,9 +50,9 @@ function drawBuddyTriangle(localX, localY, headingRadians, pulseScale) {
   drawingContext.lineTo(16, 9);
   drawingContext.closePath();
 
-  drawingContext.shadowColor = buddyBlueGlow;
+  drawingContext.shadowColor = buddyGlow;
   drawingContext.shadowBlur = 14;
-  drawingContext.fillStyle = buddyBlue;
+  drawingContext.fillStyle = buddyColor;
   drawingContext.fill();
   drawingContext.shadowBlur = 0;
   drawingContext.lineWidth = 1.5;
@@ -57,56 +61,33 @@ function drawBuddyTriangle(localX, localY, headingRadians, pulseScale) {
   drawingContext.restore();
 }
 
-function drawVoiceIndicator(frame, timeMs) {
+function updateVoiceDock(frame) {
   const state = frame.voiceState;
+  voiceDock.hidden = !frame.showVoiceIndicator || (state === "idle" && !frame.showIdleIndicator);
+  if (voiceDock.hidden) return;
+
   if (state !== previousVoiceState) {
     waveformBarHistory.fill(0);
     smoothedAudioLevel = 0;
     previousVoiceState = state;
   }
-  if (!frame.showVoiceIndicator || (state === "idle" && !frame.showIdleIndicator)) return;
-
-  const x = window.innerWidth / 2;
-  const y = 28;
-  drawingContext.save();
-  drawingContext.fillStyle = state === "idle" ? "rgba(17,24,39,0.72)" : bubbleBackground;
-  const width = state === "idle" ? 62 : 134;
-  roundedRectanglePath(x - width / 2, y - 14, width, 28, 14);
-  drawingContext.fill();
-  drawingContext.strokeStyle = "rgba(255,255,255,0.22)";
-  drawingContext.stroke();
-
-  drawingContext.fillStyle = bubbleText;
-  drawingContext.font = "600 12px Segoe UI, sans-serif";
-  drawingContext.textBaseline = "middle";
-
-  if (state === "idle") {
-    drawingContext.textAlign = "center";
-    drawingContext.fillText("Saras", x, y);
-  } else {
-    drawingContext.textAlign = "left";
-    const label = state === "listening" ? "Listening" : state === "processing" ? "Thinking" : "Speaking";
-    drawingContext.fillText(label, x - 16, y);
-    if (state === "processing") {
-      drawingContext.strokeStyle = "#93c5fd";
-      drawingContext.lineWidth = 2;
-      drawingContext.lineCap = "round";
-      drawingContext.beginPath();
-      drawingContext.arc(x - 39, y, 6, timeMs / 145, timeMs / 145 + Math.PI * 1.4);
-      drawingContext.stroke();
-    } else {
-      smoothedAudioLevel += (frame.audioLevel - smoothedAudioLevel) * 0.4;
-      waveformBarHistory.shift();
-      waveformBarHistory.push(smoothedAudioLevel);
-      drawingContext.fillStyle = "#93c5fd";
-      for (const [index, level] of waveformBarHistory.entries()) {
-        const height = 3 + Math.min(13, level * 48);
-        roundedRectanglePath(x - 51 + index * 4, y - height / 2, 2.5, height, 1.25);
-        drawingContext.fill();
-      }
+  voiceDock.dataset.state = state;
+  voiceDock.disabled = state === "processing" || (state === "listening" && !frame.dockRecording);
+  const label = state === "idle" ? "Dictate · Ctrl + Alt"
+    : state === "listening" ? (frame.dockRecording ? "Send voice question" : "Listening")
+    : state === "processing" ? "Thinking" : "Dictate a new question";
+  if (dockLabel.textContent !== label) {
+    dockLabel.textContent = label;
+    voiceDock.setAttribute("aria-label", label);
+  }
+  if (state === "listening" || state === "responding") {
+    smoothedAudioLevel += (frame.audioLevel - smoothedAudioLevel) * 0.4;
+    waveformBarHistory.shift();
+    waveformBarHistory.push(smoothedAudioLevel);
+    for (const [index, bar] of dockBars.entries()) {
+      bar.style.setProperty("--level", `${3 + Math.min(13, waveformBarHistory[index] * 48)}px`);
     }
   }
-  drawingContext.restore();
 }
 
 function roundedRectanglePath(x, y, width, height, radius) {
@@ -146,7 +127,7 @@ function drawTextBubble(localX, localY, text, isLabel) {
   const bubbleX = Math.min(Math.max(8, localX), window.innerWidth - bubbleWidth - 8);
   const bubbleY = Math.min(Math.max(8, localY), window.innerHeight - bubbleHeight - 8);
 
-  drawingContext.fillStyle = isLabel ? buddyBlue : bubbleBackground;
+  drawingContext.fillStyle = isLabel ? buddyColor : bubbleBackground;
   roundedRectanglePath(bubbleX, bubbleY, bubbleWidth, bubbleHeight, 9);
   drawingContext.fill();
 
@@ -375,7 +356,7 @@ function renderFrame(timeMs) {
   // Marks may be on this display even when the buddy is on another one.
   for (const mark of frame.screenMarks || []) drawScreenMark(mark);
 
-  drawVoiceIndicator(frame, timeMs);
+  updateVoiceDock(frame);
 
   const localX = frame.buddyX - displayOriginX;
   const localY = frame.buddyY - displayOriginY;

@@ -68,6 +68,30 @@
     return result;
   }
 
+  // Explanatory text lives outside the drawing, including during animation.
+  const stageLegends = new WeakMap();
+  function legend(stage, entries) {
+    const key = JSON.stringify(entries);
+    let row = stageLegends.get(stage);
+    if (row?.dataset.entries === key) return;
+    if (!row) {
+      row = document.createElement("ul");
+      row.setAttribute("aria-label", "Diagram legend");
+      row.style.cssText = "display:flex;flex-wrap:wrap;gap:6px 10px;list-style:none;padding:0;margin:8px 0 0";
+      stage.canvas.after(row);
+      stageLegends.set(stage, row);
+    }
+    row.dataset.entries = key;
+    row.replaceChildren(...entries.map(({ label, color }) => {
+      const item = document.createElement("li");
+      item.textContent = label;
+      item.style.cssText = "box-sizing:border-box;max-width:100%;overflow-wrap:anywhere;border:1px solid #ded9d0;border-left:4px solid;padding:3px 7px;border-radius:4px;background:#fffdf9;color:#1f2430";
+      item.style.borderLeftColor = color || palette.ink;
+      return item;
+    }));
+    reportHeightSoon();
+  }
+
   function withStyle(ctx, style, draw) {
     ctx.save();
     ctx.lineCap = "round";
@@ -449,7 +473,7 @@
   }
 
   Object.assign(api, {
-    palette, stage, animate, text, arrow, force, dashed, ground, box, note, badge, paper, ball, plane, car, axes, plot, math,
+    palette, stage, legend, animate, text, arrow, force, dashed, ground, box, note, badge, paper, ball, plane, car, axes, plot, math,
     ease, lerp, clamp, toRadians, reportHeight: reportHeightSoon,
   });
   window.Saras = api;

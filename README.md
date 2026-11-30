@@ -1,12 +1,12 @@
 # Saras
 
-Saras is an AI buddy for Windows. A blue triangle sits next to your cursor; you ask it a question and it looks at your screen, talks back, points at things, and works through maths on a visual board.
+Saras is an AI buddy for Windows. A black triangle sits next to your cursor; you ask it a question and it looks at your screen, talks back, points at things, and works through maths on a visual board.
 
 Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker holds the API keys, so none are stored in the app.
 
 ## How it works
 
-1. Hold **Ctrl + Alt** and talk in Tamil, English, or a mix. The buddy shows a live waveform at the top center of your screen while it records.
+1. Hold **Ctrl + Alt** and talk in Tamil, English, or a mix. The buddy shows a live waveform on the left edge while it records. Hover over the edge tab, then click **Dictate** to start a voice question. Click again to send it or press **Esc** to cancel.
 2. Let go. While you talk, your voice streams to Sarvam's live speech-to-text (`saaras:v4`, codemix mode), so the transcript is ready right away. Tamil words come back in Tamil script and English words in English. If the live connection fails, Saras uploads the recording instead.
 3. For a regular question, every display is captured once. For an area question, Saras captures only the selected display after you confirm. Saras's own protected windows are left out of captures.
 4. The screenshots and your words go to Claude through the Worker's `/chat` route. Claude replies in the same language mix you used.

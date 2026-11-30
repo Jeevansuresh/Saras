@@ -92,5 +92,21 @@ await frame.executeJavaScript("Array.from(document.querySelectorAll('button')).f
 await wait(800);
 assert.deepEqual(await visibleTags(), ['Board', 'Yellow wire', 'Blue wire']);
 console.log('PASS wire focus reveals two distinct endpoints and Reset view restores the overview');
+board.sceneCommand({op: 'begin', title: 'Dense microscope callouts'});
+board.sceneCommand({op: 'part', id: 'body', shape: 'box', size: [1, 6, 1]});
+for (let i = 0; i < 10; i += 1) {
+  board.sceneCommand({op: 'part', id: 'detail-' + i, shape: 'sphere',
+    position: [0, i / 4 - 1, .65], size: [.25, .25, .25], label: 'Microscope detail ' + i});
+}
+await wait(900);
+const labels = await frame.executeJavaScript(`Array.from(document.querySelectorAll('.tag:not(.hidden)'), (tag) => {
+  const {left, right, top, bottom} = tag.getBoundingClientRect();
+  return {left, right, top, bottom};
+})`);
+assert.ok(labels.length >= 6, 'use the available space for dense callouts');
+for (const [i, a] of labels.entries()) for (const b of labels.slice(i + 1)) {
+  assert.ok(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+}
+console.log('PASS dense 3D callouts do not overlap');
 clearTimeout(timeout);board.shutdown();app.exit(0);
 }catch(e){console.error(e);board?.shutdown();app.exit(1);}});

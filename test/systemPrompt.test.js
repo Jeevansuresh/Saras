@@ -33,6 +33,16 @@ test("board answers must speak a sentence before any board tag", () => {
   assert.ok(prompt.includes("say that sentence first, then [BOARD:title], then the card"));
 });
 
+test("physical explanations pair the subject and its motion with formulas by default", () => {
+  for (const allowThreeD of [false, true]) {
+    const prompt = buildSystemPrompt({ allowThreeD });
+    assert.match(prompt, /automatically show the actual subject/);
+    assert.match(prompt, /If the board only has equations for that subject, add the missing visual/);
+    assert.match(prompt, /place \[CUE\] after that step/);
+    assert.match(prompt, /animate the hull settling until the arrows balance/);
+  }
+});
+
 test("the integral example in the prompt opens with speech, before its board", () => {
   const prompt = buildSystemPrompt();
   const start = prompt.indexOf('"இந்த integral');

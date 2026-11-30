@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const channelsRenderersMaySend = [
   "audio-level",
+  "dock-dictate",
   "recording-complete",
   "recording-error",
   "tts-started",

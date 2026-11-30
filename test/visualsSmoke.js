@@ -89,6 +89,7 @@ app.whenReady().then(async () => {
   board.addVisual(`<script>
     const stage = Saras.stage({ height: 220 });
     stage.ctx.fillRect(420, 10, 10, 10);
+    Saras.legend(stage, [{ label: "Chain pulls", color: "#166534" }, { label: "Rear sprocket spins" }]);
     const scale = devicePixelRatio;
     document.title = stage.ctx.getImageData(425 * scale, 15 * scale, 1, 1).data[3] === 255 ? "edge-visible" : "edge-clipped";
   </script>`, "Full drawing");
@@ -100,11 +101,24 @@ app.whenReady().then(async () => {
       const canvas = document.querySelector("canvas");
       if (!canvas || document.title !== "edge-visible") return false;
       const bounds = canvas.getBoundingClientRect();
-      return bounds.right <= innerWidth && Math.abs(bounds.width / bounds.height - 2) < 0.02;
+      const entries = [...document.querySelectorAll("ul li")].map((item) => item.getBoundingClientRect());
+      return bounds.right <= innerWidth && Math.abs(bounds.width / bounds.height - 2) < 0.02
+        && entries.length === 2 && entries.every((entry) => entry.top >= bounds.bottom && entry.right <= innerWidth);
     })()`), 1000, false);
   }
-  check(narrowFits, "narrow board keeps the right edge visible and preserves the drawing aspect ratio");
+  check(narrowFits, "narrow board keeps the right edge visible and preserves the aspect ratio with both legend labels outside the drawing");
   boardWindow.setSize(originalWidth, originalHeight);
+
+  board.addVisual("<svg viewBox='0 0 40 40'><circle cx='20' cy='20' r='12'/></svg>", "Magnified detail");
+  await wait(400);
+  const visibleTitle = () => boardWindow.webContents.executeJavaScript(
+    "document.querySelector('.card:not([hidden]) figcaption')?.textContent"
+  );
+  check(await visibleTitle() === "Magnified detail", "the newly narrated diagram replaces the previous view");
+  await boardWindow.webContents.executeJavaScript("document.querySelector('.visual-navigation button').click()");
+  check(await visibleTitle() === "Full drawing", "Previous view restores the overview");
+  await boardWindow.webContents.executeJavaScript("document.querySelector('.visual-navigation button:last-child').click()");
+  check(await visibleTitle() === "Magnified detail", "Next view restores the close-up");
 
   // 2. A three.js card with orbit controls.
   board.reset("Volume of a cube");

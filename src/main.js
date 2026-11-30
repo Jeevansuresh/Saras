@@ -455,10 +455,14 @@ function sendToOverlays(channel, payload) {
 
 function setInkMode(enabled) {
   isInkModeOn = enabled;
-  for (const { window } of overlayWindows) {
-    if (!window.isDestroyed()) window.setIgnoreMouseEvents(!enabled);
-  }
+  for (const overlay of overlayWindows) updateOverlayMouseInput(overlay, enabled);
   sendToOverlays("ink-mode", { enabled });
+}
+
+function updateOverlayMouseInput(overlay, acceptsMouse) {
+  if (overlay.window.isDestroyed() || overlay.acceptsMouse === acceptsMouse) return;
+  overlay.window.setIgnoreMouseEvents(!acceptsMouse);
+  overlay.acceptsMouse = acceptsMouse;
 }
 
 function clearInk() {
@@ -592,17 +596,18 @@ function createOverlayWindows() {
         originY: String(displayBounds.y),
       },
     });
+    const overlay = { window: overlayWindow, displayBounds, displayId: display.id, acceptsMouse: false };
     overlayWindow.once("ready-to-show", () => {
       // Bounds can drift on mixed-DPI setups during creation; re-pin them.
       overlayWindow.setBounds(displayBounds);
       if (areOverlaysVisible) overlayWindow.showInactive();
       if (isInkModeOn) {
-        overlayWindow.setIgnoreMouseEvents(false);
+        updateOverlayMouseInput(overlay, true);
         overlayWindow.webContents.send("ink-mode", { enabled: true });
       }
     });
 
-    overlayWindows.push({ window: overlayWindow, displayBounds, displayId: display.id });
+    overlayWindows.push(overlay);
   }
 }
 
@@ -643,8 +648,14 @@ function scheduleTransientHideIfNeeded() {
 }
 
 let indicatorDisplayId = null;
+let dockRecording = false;
+let dockRecordingTimeout;
 
 function setVoiceState(newVoiceState) {
+  if (newVoiceState !== "listening") {
+    dockRecording = false;
+    clearTimeout(dockRecordingTimeout);
+  }
   if (newVoiceState === "idle") indicatorDisplayId = null;
   else if (voiceState === "idle" || newVoiceState === "listening") {
     indicatorDisplayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
@@ -672,7 +683,7 @@ function isCurrentTurn(turn) {
 }
 
 function updateEscapeShortcut() {
-  const shouldRegister = !isAppQuitting && (areaSelectionActive || (activeTurn &&
+  const shouldRegister = !isAppQuitting && (areaSelectionActive || dockRecording || (activeTurn &&
     !activeTurn.cancelled && (voiceState === "processing" || voiceState === "responding")));
   if (!shouldRegister) {
     globalShortcut.unregister("Escape");
@@ -687,6 +698,7 @@ function updateEscapeShortcut() {
 
 function handleEscapeShortcut() {
   if (areaSelectionActive) cancelAreaSelection();
+  else if (dockRecording) handlePushToTalkCancelled("Escape pressed");
   else cancelCurrentReply();
 }
 
@@ -976,16 +988,22 @@ function stepBuddyAnimation() {
     headingRadians: buddyHeadingRadians,
     voiceState,
     showIdleIndicator: configuration.showSarasAlways,
+    dockRecording,
     audioLevel: latestAudioLevel,
     pointingLabel,
     statusBubbleText,
   };
   const targetDisplayId = overlayWindows.some(({ displayId }) => displayId === indicatorDisplayId)
     ? indicatorDisplayId : screen.getDisplayNearestPoint(cursorPoint).id;
-  for (const { window, displayId } of overlayWindows) {
-    if (!isAppQuitting && !window.isDestroyed()) {
-      window.webContents.send("overlay-frame", { ...frame, showVoiceIndicator: displayId === targetDisplayId });
-    }
+  for (const overlay of overlayWindows) {
+    const { window, displayId, displayBounds } = overlay;
+    if (isAppQuitting || window.isDestroyed()) continue;
+    const showVoiceIndicator = displayId === targetDisplayId;
+    const dockVisible = showVoiceIndicator && (voiceState !== "idle" || configuration.showSarasAlways);
+    const overDock = dockVisible && cursorPoint.x >= displayBounds.x && cursorPoint.x < displayBounds.x + 28
+      && Math.abs(cursorPoint.y - (displayBounds.y + displayBounds.height / 2)) < 22;
+    updateOverlayMouseInput(overlay, isInkModeOn || overDock);
+    window.webContents.send("overlay-frame", { ...frame, showVoiceIndicator });
   }
 }
 
@@ -1890,7 +1908,8 @@ function handleVisualEvent(turn, event) {
 
 // MARK: - Push To Talk
 
-function handlePushToTalkPressed() {
+function handlePushToTalkPressed(fromDock = false) {
+  if (dockRecording) handlePushToTalkCancelled("keyboard shortcut pressed");
   pushToTalkSessionCounter += 1;
   pushToTalkPressedAt = Date.now();
   const sessionId = pushToTalkSessionCounter;
@@ -1910,6 +1929,7 @@ function handlePushToTalkPressed() {
   clearInk();
 
   showOverlays();
+  dockRecording = fromDock;
   setVoiceState("listening");
   latestAudioLevel = 0;
   if (configuration.useScreenDrawing) {
@@ -1921,6 +1941,11 @@ function handlePushToTalkPressed() {
   }
 
   sendToAudioEngine("recording-start", { sessionId, liveTranscriptionURL: buildLiveTranscriptionURL() });
+  if (fromDock) {
+    dockRecordingTimeout = setTimeout(() => {
+      if (dockRecording && sessionId === pushToTalkSessionCounter) void handlePushToTalkReleased();
+    }, 29000);
+  }
 }
 
 async function handlePushToTalkReleased() {
@@ -2286,6 +2311,12 @@ async function sendTranscriptToClaudeWithScreenshot(transcript, { scriptedRespon
 // MARK: - IPC From Renderers
 
 function registerIPCHandlers() {
+  ipcMain.on("dock-dictate", (event) => {
+    if (!areOverlaysVisible || !overlayWindows.some(({ window, acceptsMouse }) =>
+      acceptsMouse && !window.isDestroyed() && window.webContents === event.sender)) return;
+    if (dockRecording) void handlePushToTalkReleased();
+    else if (voiceState === "idle" || voiceState === "responding") handlePushToTalkPressed(true);
+  });
   ipcMain.on("audio-level", (_event, level) => {
     latestAudioLevel = level;
   });
@@ -2438,7 +2469,7 @@ function openAskByTypingWindow() {
 
 // MARK: - Tray
 
-/** 16x16 blue triangle drawn into a raw BGRA bitmap (no icon file needed). */
+/** 16x16 black triangle drawn into a raw BGRA bitmap (no icon file needed). */
 function createTrayIconImage() {
   const iconSize = 16;
   const bitmap = Buffer.alloc(iconSize * iconSize * 4);
@@ -2448,9 +2479,9 @@ function createTrayIconImage() {
       const isInsideTriangle = x >= 1 && y >= 1 && x + y <= 15 && x <= 14 && y <= 14;
       const offset = (y * iconSize + x) * 4;
       if (isInsideTriangle) {
-        bitmap[offset] = 0xf6; // B
-        bitmap[offset + 1] = 0x82; // G
-        bitmap[offset + 2] = 0x3b; // R
+        bitmap[offset] = 0x12; // B
+        bitmap[offset + 1] = 0x12; // G
+        bitmap[offset + 2] = 0x12; // R
         bitmap[offset + 3] = 0xff; // A
       }
     }

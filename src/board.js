@@ -5,6 +5,34 @@
 const titleElement = document.getElementById("title");
 const stepsElement = document.getElementById("steps");
 const cardsElement = document.getElementById("cards");
+const visualNavigation = document.createElement("nav");
+visualNavigation.className = "visual-navigation";
+visualNavigation.setAttribute("aria-label", "Diagram views");
+visualNavigation.hidden = true;
+const previousVisual = document.createElement("button");
+previousVisual.type = "button";
+previousVisual.textContent = "Previous view";
+const nextVisual = document.createElement("button");
+nextVisual.type = "button";
+nextVisual.textContent = "Next view";
+const visualPosition = document.createElement("span");
+visualPosition.setAttribute("aria-live", "polite");
+visualNavigation.append(previousVisual, visualPosition, nextVisual);
+cardsElement.before(visualNavigation);
+let activeVisualIndex = 0;
+
+function showVisual(index) {
+  const cards = [...cardsElement.querySelectorAll(".card")];
+  if (!cards[index]) return;
+  activeVisualIndex = index;
+  cards.forEach((card, position) => { card.hidden = position !== index; });
+  visualNavigation.hidden = cards.length < 2;
+  previousVisual.disabled = index === 0;
+  nextVisual.disabled = index === cards.length - 1;
+  visualPosition.textContent = `View ${index + 1} of ${cards.length}`;
+}
+previousVisual.addEventListener("click", () => showVisual(activeVisualIndex - 1));
+nextVisual.addEventListener("click", () => showVisual(activeVisualIndex + 1));
 
 function renderMath(element, latex) {
   try {
@@ -134,6 +162,8 @@ window.saras.on("board-reset", ({ title } = {}) => {
   renderNote(titleElement, title || "Board");
   stepsElement.replaceChildren();
   cardsElement.replaceChildren();
+  activeVisualIndex = 0;
+  visualNavigation.hidden = true;
 });
 
 window.saras.on("board-step", ({ kind, content } = {}) => {
@@ -169,6 +199,7 @@ window.saras.on("board-visual", ({ url, title } = {}) => {
   frame.addEventListener("load", () => frame.sarasCues.forEach((cue) => postCue(frame, cue)));
   card.append(frame);
   cardsElement.append(card);
+  showVisual(cardsElement.children.length - 1);
   card.scrollIntoView({ block: "nearest", behavior: "smooth" });
 });
 
@@ -186,6 +217,8 @@ window.saras.on("board-cue", ({ name } = {}) => {
   const cue = { index: frame.sarasCues.length, name: String(name || "") };
   frame.sarasCues.push(cue);
   postCue(frame, cue);
+  const card = frame.closest(".card");
+  if (!card.hidden) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
 });
 
 // Cards report their content height; fit the frame to it within limits.

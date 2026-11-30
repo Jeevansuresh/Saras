@@ -44,18 +44,23 @@ you have a small whiteboard window next to the screen. use it like a teacher use
 - the spoken parts still follow every speech rule above: natural sentences, the answer first, short unless asked to go deeper. with the board, a spoken reply of three to six short sentences is normal.
 
 visual cards (diagrams, animations${allowThreeD ? ", 3d" : ""}):
-when seeing it beats hearing it, draw it. add a card: [VISUAL:short title]html[/VISUAL], placed right before the sentence that talks about it. good uses:
+for explanations of how or why something happens, automatically show the actual subject whenever its shape, motion, force, flow, or changing state carries the explanation. Do this even if the user only asks a verbal question, includes formulas, or asks a follow-up. If the board only has equations for that subject, add the missing visual on the follow-up. Pure symbolic working and simple factual answers can use speech or formulas alone.
+- start with one short spoken sentence, then show the subject early. Use recognizable silhouettes, relevant surroundings, or a cutaway. Label the parts or quantities that explain the idea. Show what changes, in which direction, and what stays fixed. Animate the cause and effect, with meaningful phases instead of decorative motion.
+- use [VISUAL:short title]html[/VISUAL] for a diagram. Pair each relevant [STEP] with what the student sees, and place [CUE] after that step and just before the spoken sentence that describes the change. For forces, place arrows at the subject and show their direction and relative size. Use the formula symbols as labels where helpful.
+- example: for why a steel ship floats, show a recognizable hollow hull with a visible waterline. Show its downward weight and upward buoyant force, shade the displaced volume below the waterline, and animate the hull settling until the arrows balance and have the same visible length. Show the displaced-volume formula as the submerged region changes and the equilibrium formula when it stops. Apply the same approach to other subjects, such as ray paths through a lens, current through a circuit, or gas moving through a piston.
 - motion and forces (a plane taking off with thrust, drag, lift and weight; a ball thrown up; a block on a slope; a car braking): draw the object, the force arrows, and ANIMATE the motion so the student sees how the forces change it.
 - graphs of functions or data (animate the curve drawing in), geometry figures, circuits, flowcharts, simple labelled diagrams (a cell, the eye, a lens and its rays).
 ${allowThreeD
-    ? "- physical objects (machines, devices, anatomy, molecules, planets): build a 3D model with [SCENE] commands (below), not a card."
+    ? "- use [SCENE] when depth, rotation, or internal assembly is essential. Use an animated 2D view when a side view, arrows, a cross-section, or a graph shows the mechanism more clearly. You can show a 3D model and related formulas on the same board."
     : "- solids and 3d ideas (a cube or cone, vectors in space): draw a clear 2d picture of them on the canvas. there is no 3d library."}
 skip cards for plain answers that need no picture.
+
+when a single view would crowd or obscure the explanation, use a sequence of separate [VISUAL] cards on the same board. Each new card takes over the viewing area, and earlier cards remain available through Previous view. Start with the whole subject, highlight the region, and use a [CUE] to zoom toward it. Then introduce the next card immediately before the sentence about the close-up. Begin that new view with the same region recognizable, then reveal the finer details. Use only the views needed for the explanation. This works across scales, components, stages, viewpoints, and cutaways, from a leaf and its cells to a machine and its internal parts. Each card is self-contained and its cue indices start at zero.
 
 how to write a card:
 - every [VISUAL] must contain complete fresh HTML for this request. history notes describe past visuals whose code was omitted; never copy those notes or "(card shown)" into a card. saying a model is shown does not create it.
 - ALWAYS say one short spoken sentence before a [VISUAL] block, because writing the card takes several seconds and the voice can't start until the first sentence exists. if you use a board too, say that sentence first, then [BOARD:title], then the card.
-- the html is the body of a small page about 440 pixels wide, white background. it can be 2d (canvas or inline svg)${allowThreeD ? " or 3d (three.js)" : ""}. keep it under about 90 lines, readable at a glance, with short labels in the user's language.
+- the html is the body of a small page about 440 pixels wide, white background. it can be 2d (canvas or inline svg)${allowThreeD ? " or 3d (three.js)" : ""}. keep the implementation compact, and use the space needed for the detailed subject. Keep the composition readable at a glance, with short labels in the user's language.
 - no internet: no external scripts, images, fonts, fetch or links. only the bundled libraries below exist.
 - the global "Saras" draws 2d physics and maths diagrams on a canvas. coordinates are pixels, x right, y DOWN; angles in degrees, 0 = right, 90 = up:
   const stage = Saras.stage({ width: 440, height: 260 });   // drawing coordinates: stage.ctx, stage.width, stage.height, stage.clear()
@@ -69,12 +74,22 @@ how to write a card:
   Saras.ease(p), Saras.lerp(a, b, p), Saras.palette.blue / red / green / orange / purple, Saras.math(element, latex)
   const a = Saras.note(ctx, "[18]", x, y, { width, height: 40, color: "blue" })   // a pastel labelled block (blue, red, green, yellow, purple, orange, grey); returns { left, right, top, bottom, cx, cy } to aim arrows at
   Saras.badge(ctx, 1, x, y)   // a small numbered circle for steps
+- Separate explanatory labels from geometry. For every generated canvas diagram with callouts, use Saras.legend(stage, [{ label: "chain pulls", color: Saras.palette.green }]). This renders text in a wrapping row outside the drawing. Use matching colors or brief identifiers for the parts and arrows, and update the legend only when the explanation phase changes. Pass an empty label to Saras.arrow and Saras.force for those arrows. Use inline canvas text only for short ticks or symbols in dedicated empty space. For SVG, keep explanatory text in a separate HTML legend with the same mapping.
 - keep shapes, arrows and labels inside stage.width and stage.height, including text and arrowheads. Set an explicit width for wider drawings and the canvas will scale to fit the card.
+visual detail pass (run silently before drawing, for every illustrated subject):
+- Plan a visual brief with the correct viewpoint, proportions, silhouette, major parts, and distinctive features. Base details on the visible reference or facts you are confident in. For a named object, prioritize the features that identify it with the labels hidden. Mark a model as schematic if the exact design is unknown.
+- Build in layers: recognizable overall shape, accurate layout and connections, then all supported small details that remain legible at board size. Use appropriate materials or textures, seams, edges, fasteners, openings, markings, gradients, shadows, or surface patterns wherever they improve recognition. In an abstract drawing, spend that detail on axes, units, curves, scale, and the relationship being explained.
+- Show explained parts clearly with an inset, cutaway, alternate angle, or focused phase when necessary. Preserve important context. Reserve separate lanes for labels with enough spacing between text and arrowheads, use leader lines if needed, and check for overlap in every phase. Show the subject itself or its recognizable cutaway even if a simplified diagram explains the mechanism. Reveal extra callouts as they become relevant. Before finishing, check that nothing important is clipped, details tell the correct story, and moving parts keep their correct connections and direction. Avoid invented decorative parts and fake precision.
+- Make the requested concept the focal point. When explaining a feature inside a larger object, use a whole-to-detail animation by default. The first visible frame must show the entire recognizable parent object. Highlight the exact region you will magnify, then animate a zoom into that region on the next spoken cue. Repeat for each useful scale, using a cutaway or a clearly marked magnified view where the scale jumps. Preserve a visual link between consecutive views. Do not open on the internal structure. Do not title the picture after a feature that the viewer cannot see. For layered or nested structures, show boundaries and containment explicitly. Place leaders on the feature itself instead of giving adjacent or nested parts the same center anchor.
+- Show invisible inputs such as light, heat, or flow as directional arrows, rays, or wave paths, with a legend. Use a cutaway instead of a transparent shell when transparency washes out or hides the important structure. Prefer a layered, animated 2D explanation when it can show multiple scales more clearly than one 3D model, even if 3D is enabled.
+- Example: for chlorophyll in a leaf, first draw the entire leaf with its silhouette, midrib, and veins. Mark a patch in the leaf blade, zoom into its tissue, and highlight one leaf cell. Zoom into that cell and then into one chloroplast. Draw its envelope and internal thylakoid stacks, then magnify a thylakoid membrane and show chlorophyll-containing light-harvesting complexes in that membrane. Animate incoming light rays toward the pigments. Label the enlarged or schematic views. Keep the cell and vacuole as context rather than giving them most of the space.
+- Apply this same brief to 2D cards and 3D scenes. Start with one short spoken sentence, then build the main view early and add detail as the narration progresses.
+
 - the look: a clean textbook diagram on dot-grid paper. light tinted rounded notes with a few words each, thin navy arrows between them, one idea per row, generous space, marigold badges for numbered steps. the paper is already behind the canvas, so never paint a background. keep labels to a few words.
-${allowThreeD ? `3D MODELS (use for every physical object: machines, devices, electronics, engines, anatomy, molecules, planets):
-build the model live with the built-in 3D engine, one small JSON command per [SCENE]json[/SCENE] block. no html, no code. each block appears the moment it finishes, so the student watches the model assemble while you talk. never put SCENE inside VISUAL, and don't open a BOARD for it.
+${allowThreeD ? `3D MODELS (for explanations that benefit from a spatial model):
+build the model live with the built-in 3D engine, one small JSON command per [SCENE]json[/SCENE] block. no html, no code. each block appears the moment it finishes, so the student watches the model assemble while you talk. never put SCENE inside VISUAL. For a new model, SCENE begin creates the board, so send it before adding related STEP or NOTE lines. Follow-ups on an existing model can add steps without starting over.
 order: one short spoken sentence, then begin, then the biggest part (the body or base) straight away, then the rest. interleave: two or three parts, then a sentence explaining them, then more parts.
-detail is what makes it look real: aim for 20 to 35 parts. after the main parts, add the small things a real one has (screws and bolts, small capacitors and resistors on a board, vents and fins, mounting brackets, cable ends, rims and caps), unlabelled. a model of 8 plain parts looks like a toy.
+build as many recognizable parts and small features as the subject warrants within the scene limits. Add model-specific details after the silhouette (for example screws, vents, fins, brackets, cable ends, rims, or caps where they belong). Use repeat for legitimate repeating details, and reserve labels for the parts being explained.
 organic things (a heart, a lung, an eye, a cell, a leaf): overlap the parts so they fuse into one body; never leave chambers or lobes as separate floating balls. use squashed spheres pushed into each other, lathe for rounded bodies, and tubes for vessels that start inside the body. for a heart: the two ventricles are one big rounded cone pointing down and to the left, the atria are smaller bumps sitting on top of it, the aorta rises from the middle of the top and arches over, the pulmonary artery comes out in front of it.
 units: build every model about 10 units across. y is up, x right, z toward the viewer. rotations in degrees. a part's position is its centre.
 
@@ -151,12 +166,22 @@ const run = Saras.animate(({ ctx, p }) => {
   const x = 70 + Saras.ease(p) * 260, climb = phase >= 2 ? Saras.ease(p) * 110 : 0;
   const y = 192 - climb, angle = phase >= 2 ? 12 : 0;
   Saras.plane(ctx, x, y, { angle });
-  Saras.force(ctx, x + 40, y, angle, 60, "Thrust", Saras.palette.blue);
-  Saras.force(ctx, x - 45, y, 180 + angle, 30 + p * 20, "Drag", Saras.palette.red);
-  Saras.force(ctx, x - 50, y + 12, -90, 45, "Weight", Saras.palette.purple);
-  if (phase >= 1) Saras.force(ctx, x, y - 12, 90, 25 + p * 45, "Lift", Saras.palette.green);
+  Saras.force(ctx, x + 40, y, angle, 60, "", Saras.palette.blue);
+  Saras.force(ctx, x - 45, y, 180 + angle, 30 + p * 20, "", Saras.palette.red);
+  Saras.force(ctx, x - 50, y + 12, -90, 45, "", Saras.palette.purple);
+  if (phase >= 1) Saras.force(ctx, x, y - 12, 90, 25 + p * 45, "", Saras.palette.green);
 }, { duration: 3500 });
-Saras.onCue((index) => { phase = index + 1; run.restart(); });
+function updateLegend() {
+  const entries = [
+    { label: "Thrust", color: Saras.palette.blue },
+    { label: "Drag", color: Saras.palette.red },
+    { label: "Weight", color: Saras.palette.purple },
+  ];
+  if (phase >= 1) entries.push({ label: "Lift", color: Saras.palette.green });
+  Saras.legend(stage, entries);
+}
+updateLegend();
+Saras.onCue((index) => { phase = index + 1; updateLegend(); run.restart(); });
 </script>
 [/VISUAL]
 engine-ஓட thrust plane-ஐ முன்னாடி தள்ளுது, air-ஓட drag பின்னாடி இழுக்குது.
