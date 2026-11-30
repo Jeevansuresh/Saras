@@ -1,20 +1,21 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
   "buildCommand": "npm run build:vercel",
   "outputDirectory": "dist",
   "functions": {
-    "api/*.js": {
-      "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,web/lib/*.cjs,web/lib/worker.mjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
-    },
-    "api/card/*.js": {
-      "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,web/lib/*.cjs,web/lib/worker.mjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
-    },
     "api/ask.js": {
       "maxDuration": 60,
       "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,web/lib/*.cjs,web/lib/worker.mjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
     },
     "api/transcribe.js": {
       "maxDuration": 60,
+      "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,web/lib/*.cjs,web/lib/worker.mjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
+    },
+    "api/card/*.js": {
+      "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,web/lib/*.cjs,web/lib/worker.mjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
+    },
+    "api/*.js": {
       "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,web/lib/*.cjs,web/lib/worker.mjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
     }
   },
