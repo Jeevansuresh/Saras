@@ -287,6 +287,30 @@ async function handleTranscribe(req, res, env, maxTranscribeBytes, rateLimitEnab
   return sendJson(res, 200, { transcript });
 }
 
+const MAX_SPEECH_LENGTH = 1500;
+
+// Speaks one part of a live answer with Sarvam's voice, like the desktop app.
+// It checks the access code but does not use up the question rate limit,
+// since one answer is spoken in several parts.
+async function handleSpeak(req, res, env) {
+  if (!authorized(req, env)) return sendJson(res, 401, { error: "Enter the access code to use live questions." });
+  if (!env.SARVAM_API_KEY) return sendJson(res, 503, { error: "Sarvam key not set." });
+  const body = await parseRequestBody(req);
+  if (body.error) return sendJson(res, body.error.status, { error: body.error.message });
+  const text = typeof body.value?.text === "string" ? body.value.text.trim() : "";
+  if (!text || text.length > MAX_SPEECH_LENGTH) return sendJson(res, 400, { error: `Send between 1 and ${MAX_SPEECH_LENGTH} characters.` });
+  const language = /\p{Script=Devanagari}/u.test(text) ? "hi-IN" : /\p{Script=Tamil}/u.test(text) ? "ta-IN" : "en-IN";
+  const result = await callWorker("tts", "application/json", JSON.stringify({
+    text, language_code: language, model: "bulbul:v3", speaker: "shubh", pace: 1,
+    output_audio_codec: "mp3", enable_preprocessing: true,
+  }), env);
+  if (!result.ok) return sendJson(res, 502, { error: "Could not create the voice." });
+  const { audios = [] } = await result.json();
+  if (!audios.length) return sendJson(res, 502, { error: "Could not create the voice." });
+  const audio = Buffer.concat(audios.map((chunk) => Buffer.from(chunk, "base64"))).toString("base64");
+  return sendJson(res, 200, { audio: `data:audio/mpeg;base64,${audio}` });
+}
+
 async function renderCard(req, res, id) {
   const html = cards.get(id);
   if (!html) return sendJson(res, 404, { error: "Diagram not found" });
@@ -385,6 +409,7 @@ function createHandler({ env = envFromProcess(), inlineCards = false, rateLimitE
         return sendJson(res, 200, { authorized: true });
       }
       if (req.method === "POST" && route === "/api/ask") return await handleAsk(req, res, env, inlineCards, rateLimitEnabled, streaming);
+      if (req.method === "POST" && route === "/api/speak") return await handleSpeak(req, res, env);
       if (req.method === "POST" && route === "/api/transcribe") return await handleTranscribe(req, res, env, maxTranscribeBytes, rateLimitEnabled);
       return sendJson(res, 404, { error: "Not found" });
     } catch (error) {

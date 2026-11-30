@@ -295,10 +295,21 @@ async function shrinkFrame(image) {
   return encodeCanvas(canvas, 0.62);
 }
 
+// Asks the server for Sarvam's voice for one part of a live answer.
+// Resolves to null on any failure so narrate() falls back to the browser voice.
+function fetchSpeech(text, signal) {
+  if (!live.sarvam || !text.trim()) return Promise.resolve(null);
+  return fetch("/api/speak", {
+    method: "POST", signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.trim() }),
+  }).then((response) => (response.ok ? response.json() : null))
+    .then((body) => (body?.audio ? { audio: body.audio } : null))
+    .catch(() => null);
+}
+
 function narrate(text, signal, clip) {
   const words = (clip?.text || text).trim();
   if (!words) return Promise.resolve();
-  caption.lang = clip || /\p{Script=Devanagari}/u.test(words) ? "hi" : /[\u0b80-\u0bff]/u.test(words) ? "ta" : "en";
+  caption.lang = (clip?.text && !clip.voiced) || /\p{Script=Devanagari}/u.test(words) ? "hi" : /[\u0b80-\u0bff]/u.test(words) ? "ta" : "en";
   caption.textContent = words;
   return new Promise((resolve) => {
     const duration = Math.max(850, Math.min(16000, words.length * 58));
@@ -359,10 +370,22 @@ async function play(load, heading) {
     const reply = await load(current.signal);
     let offset = 0;
     let clipIndex = 0;
-    const narrateThrough = (end) => {
+    // Live answers have no recorded narration: fetch Sarvam's voice for every
+    // part at once so each is ready by the time the board reaches it.
+    const voiced = new Map();
+    if (!reply.narration) {
+      let start = 0;
+      for (const end of [...reply.events.map((event) => event.offset), reply.speakable.length]) {
+        if (end > start) voiced.set(start, fetchSpeech(reply.speakable.slice(start, end), current.signal));
+        start = Math.max(start, end);
+      }
+    }
+    const narrateThrough = async (end) => {
       const text = reply.speakable.slice(offset, end);
-      if (!text.trim()) return Promise.resolve();
-      return narrate(text, current.signal, reply.narration?.[clipIndex++]);
+      if (!text.trim()) return;
+      const clip = reply.narration ? reply.narration[clipIndex++] : await voiced.get(offset);
+      if (current.signal.aborted) return;
+      return narrate(text, current.signal, clip && !clip.text ? { ...clip, voiced: true } : clip);
     };
     for (const event of reply.events) {
       await narrateThrough(event.offset);
