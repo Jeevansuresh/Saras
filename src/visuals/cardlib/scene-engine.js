@@ -29,7 +29,6 @@ stage.style.cssText = `position:relative;width:100%;height:${HEIGHT}px;overflow:
 document.body.append(stage);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -816,6 +815,9 @@ const viewDirection = DEFAULT_VIEW.clone();
 let autoFit = true;
 let cameraTween = null;
 let motionSubjects = null;
+let motionZoom = 1;
+let motionCameraDistance = null;
+let adjustingMotionView = false;
 
 function fitTarget(holders = parts.values(), useCurrentScale = false, direction = viewDirection) {
   const box = new THREE.Box3();
@@ -843,11 +845,21 @@ function fitTarget(holders = parts.values(), useCurrentScale = false, direction 
 }
 
 function glideCamera(to, lookAt, duration = 700) {
+  const fromDistance = camera.position.distanceTo(controls.target);
+  const toDistance = to.distanceTo(lookAt);
+  controls.minDistance = Math.min(controls.minDistance, fromDistance, toDistance);
+  controls.maxDistance = Math.max(controls.maxDistance, fromDistance, toDistance);
+  setCameraRange(Math.max(fromDistance, toDistance));
   cameraTween = {
     fromPosition: camera.position.clone(), toPosition: to,
     fromTarget: controls.target.clone(), toTarget: lookAt,
-    start: performance.now(), duration,
+    start: performance.now(), duration, toDistance,
   };
+}
+
+function setOrbitBounds(fittedDistance, minimumZoom = 0.55) {
+  controls.minDistance = fittedDistance * minimumZoom;
+  controls.maxDistance = fittedDistance * 4;
 }
 
 function setCameraRange(distance) {
@@ -863,22 +875,33 @@ function frameMotion(dt) {
   const target = fitTarget(motionSubjects || parts.values(), true, direction);
   if (!target) return;
   cameraTween = null;
-  // Zoom out immediately to prevent clipping and ease in as the bounds shrink.
-  const distance = Math.max(target.distance, THREE.MathUtils.damp(previousDistance, target.distance, 5, dt));
+  if (adjustingMotionView && motionCameraDistance) {
+    motionZoom = THREE.MathUtils.clamp(motionZoom * previousDistance / motionCameraDistance, 0.95, 4);
+  }
+  // Keep tracking while applying the user's zoom relative to the moving model.
+  const desired = target.distance * motionZoom;
+  const distance = adjustingMotionView ? desired
+    : Math.max(desired, THREE.MathUtils.damp(previousDistance, desired, 5, dt));
+  setOrbitBounds(target.distance, 0.95);
   controls.target.copy(target.center);
   camera.position.copy(target.center).addScaledVector(direction, distance);
-  setCameraRange(distance);
+  setCameraRange(Math.max(distance, target.distance));
+  motionCameraDistance = distance;
 }
 
 function fit(immediate = false) {
   motionSubjects = null;
+  motionZoom = 1;
+  motionCameraDistance = null;
+  adjustingMotionView = false;
   const target = fitTarget();
   if (!target) return;
   const position = target.center.clone().add(viewDirection.clone().multiplyScalar(target.distance));
-  setCameraRange(target.distance);
   if (immediate) {
+    setCameraRange(target.distance);
     camera.position.copy(position);
     controls.target.copy(target.center);
+    setOrbitBounds(target.distance);
   } else glideCamera(position, target.center);
   updateStage(target.box);
 }
@@ -1118,6 +1141,9 @@ function apply(c) {
       parts.clear();
       cameraTween = null;
       motionSubjects = null;
+      motionZoom = 1;
+      motionCameraDistance = null;
+      adjustingMotionView = false;
       motions.length = 0;
       playedMotions.length = 0;
       replayButton.hidden = true;
@@ -1197,7 +1223,13 @@ function disposeObject(object) {
 
 // ---------- interaction ----------
 
-controls.addEventListener("start", () => { autoFit = false; cameraTween = null; });
+controls.addEventListener("start", () => {
+  if (motions.length) {
+    adjustingMotionView = true;
+    motionCameraDistance ??= camera.position.distanceTo(controls.target);
+  } else autoFit = false;
+  cameraTween = null;
+});
 controls.addEventListener("change", () => { needsRender = 2; });
 const raycaster = new THREE.Raycaster();
 renderer.domElement.addEventListener("click", (event) => {
@@ -1217,6 +1249,8 @@ renderer.domElement.addEventListener("click", (event) => {
 
 function resizeViewport() {
   const width = Math.max(1, stage.clientWidth);
+  const pixelRatio = Math.min(window.devicePixelRatio, 2);
+  if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
   renderer.setSize(width, HEIGHT, false);
   camera.aspect = width / HEIGHT;
   camera.updateProjectionMatrix();
@@ -1226,6 +1260,8 @@ function resizeViewport() {
 }
 resizeViewport();
 new ResizeObserver(resizeViewport).observe(stage);
+window.addEventListener("resize", resizeViewport);
+renderer.domElement.addEventListener("webglcontextrestored", resizeViewport);
 
 // ---------- loop ----------
 
@@ -1242,7 +1278,11 @@ function tick(now) {
     const k = easeInOut(t);
     camera.position.lerpVectors(cameraTween.fromPosition, cameraTween.toPosition, k);
     controls.target.lerpVectors(cameraTween.fromTarget, cameraTween.toTarget, k);
-    if (t >= 1) cameraTween = null;
+    if (t >= 1) {
+      setOrbitBounds(cameraTween.toDistance);
+      setCameraRange(cameraTween.toDistance);
+      cameraTween = null;
+    }
     animating = true;
   }
   const exploding = Math.abs(explodeShown - explodeAmount) > 0.001;

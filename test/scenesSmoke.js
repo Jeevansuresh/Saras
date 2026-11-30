@@ -36,7 +36,17 @@ for (const follow of [true, false]) {
   });
   await wait(900);
   board.sceneCommand({op: 'animate', target: 'rocket', move: [20, 80, 0], duration: 1.5, follow});
-  for (const delay of [450, 500, 750]) {
+  if (follow) {
+    await wait(240);
+    await frame.executeJavaScript(`(() => {
+      const canvas = document.querySelector('canvas');
+      for (const deltaY of [-220, 340, -700]) {
+        canvas.dispatchEvent(new WheelEvent('wheel', {deltaY, cancelable: true, clientX: 100, clientY: 100}));
+      }
+    })()`);
+    win.webContents.setZoomFactor(1.25);
+  }
+  for (const delay of [280, 450, 750]) {
     await wait(delay);
     const anchors = await frame.executeJavaScript(`Array.from(document.querySelectorAll('svg circle'), dot => {
       const {width, height} = dot.ownerSVGElement.getBoundingClientRect();
@@ -48,7 +58,8 @@ for (const follow of [true, false]) {
     assert.equal(anchors[1], true, 'rocket stays visible during and after travel');
     if (!follow) assert.equal(anchors[0], true, 'wide framing keeps the pad visible too');
   }
-  console.log(follow ? 'PASS launch camera tracks the moving rocket' : 'PASS automatic framing keeps the pad and rocket visible');
+  if (follow) win.webContents.setZoomFactor(1);
+  console.log(follow ? 'PASS launch camera tracks the rocket through scroll and page zoom' : 'PASS automatic framing keeps the pad and rocket visible');
 }
 board.sceneCommand({op: 'begin', title: 'Long ramp side view'});
 board.sceneCommand({op: 'part', id: 'ramp', shape: 'box', size: [24, .3, 2], label: 'Ramp'});
