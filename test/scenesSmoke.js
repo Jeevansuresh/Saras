@@ -27,5 +27,70 @@ board.sceneCommand({op:'part',id:'bond',shape:'tube',points:[[0,0,0],[1.4,1,0]],
 await wait(1500);frame=win.webContents.mainFrame.frames.find(f=>f.url.startsWith('saras-card://scene'));
 assert.equal(await frame.executeJavaScript('document.title'),'scene-ready:4');console.log('PASS unrelated molecule replaced scene');
 fs.writeFileSync(path.join(app.getPath('temp'),'saras-scene-molecule.png'),(await win.webContents.capturePage()).toPNG());
+for (const follow of [true, false]) {
+  board.sceneCommand({op: 'begin', title: 'Rocket launch'});
+  board.sceneCommand({op: 'part', id: 'pad', shape: 'box', size: [5, .2, 5], label: 'Pad'});
+  board.sceneCommand({
+    op: 'part', id: 'rocket-body', shape: 'cylinder', size: [1, 4, 1],
+    position: [0, 2, 0], group: 'rocket', label: 'Rocket'
+  });
+  await wait(900);
+  board.sceneCommand({op: 'animate', target: 'rocket', move: [20, 80, 0], duration: 1.5, follow});
+  for (const delay of [450, 500, 750]) {
+    await wait(delay);
+    const anchors = await frame.executeJavaScript(`Array.from(document.querySelectorAll('svg circle'), dot => {
+      const {width, height} = dot.ownerSVGElement.getBoundingClientRect();
+      const x = Number(dot.getAttribute('cx'));
+      const y = Number(dot.getAttribute('cy'));
+      return dot.style.display !== 'none' && x > 0 && x < width && y > 0 && y < height;
+    })`);
+    assert.equal(anchors.length, 2);
+    assert.equal(anchors[1], true, 'rocket stays visible during and after travel');
+    if (!follow) assert.equal(anchors[0], true, 'wide framing keeps the pad visible too');
+  }
+  console.log(follow ? 'PASS launch camera tracks the moving rocket' : 'PASS automatic framing keeps the pad and rocket visible');
+}
+board.sceneCommand({op: 'begin', title: 'Long ramp side view'});
+board.sceneCommand({op: 'part', id: 'ramp', shape: 'box', size: [24, .3, 2], label: 'Ramp'});
+for (const x of [-12, 12]) {
+  board.sceneCommand({op: 'part', id: x < 0 ? 'start' : 'end', shape: 'sphere',
+    position: [x, .5, 0], size: [.4, .4, .4], label: String(x)});
+}
+board.sceneCommand({op: 'camera', position: [0, 0, 1], target: [0, 0, 0]});
+win.setSize(840, 650);
+await wait(1000);
+const viewport = await frame.executeJavaScript(`(() => {
+  const canvas = document.querySelector('canvas');
+  const svg = document.querySelector('svg');
+  const {width, height} = svg.getBoundingClientRect();
+  const dots = Array.from(svg.querySelectorAll('circle'));
+  return {
+    canvasSize: [canvas.getBoundingClientRect().width, canvas.getBoundingClientRect().height], svgSize: [width, height],
+    span: (Number(dots[2].getAttribute('cx')) - Number(dots[1].getAttribute('cx'))) / width,
+  };
+})()`);
+assert.deepEqual(viewport.canvasSize, viewport.svgSize, 'rendered canvas and label viewport match after resize');
+assert.ok(viewport.span > .65 && viewport.span < .9, 'long ramp uses the available width while keeping some padding');
+console.log('PASS wide viewport frames a long ramp without excess zoom-out');
+board.sceneCommand({op: 'begin', title: 'Wiring close-up'});
+board.sceneCommand({op: 'part', id: 'board', shape: 'board', size: [12, .2, 8], label: 'Board'});
+board.sceneCommand({op: 'part', id: 'yellow', shape: 'tube', points: [[-1, .4, 0], [0, 1, 0], [1, .4, 0]],
+  radius: .06, color: '#eab308', label: 'Yellow wire', endpointLabels: ['Board A signal', 'Board B signal']});
+board.sceneCommand({op: 'part', id: 'blue', shape: 'tube', points: [[-1, .4, 1], [1, .4, 1]],
+  radius: .06, color: '#2563eb', label: 'Blue wire'});
+const visibleTags = () => frame.executeJavaScript("Array.from(document.querySelectorAll('.tag:not(.hidden)'), tag => tag.textContent)");
+await wait(800);
+assert.deepEqual(await visibleTags(), ['Board', 'Yellow wire', 'Blue wire']);
+board.sceneCommand({op: 'focus', id: 'yellow'});
+await wait(900);
+assert.deepEqual(await visibleTags(), ['Board A signal', 'Board B signal']);
+const endpointDots = await frame.executeJavaScript(`Array.from(document.querySelectorAll('svg circle'))
+  .filter(dot => dot.style.display !== 'none').map(dot => [Number(dot.getAttribute('cx')), Number(dot.getAttribute('cy'))])`);
+assert.equal(endpointDots.length, 2);
+assert.ok(Math.hypot(endpointDots[0][0] - endpointDots[1][0], endpointDots[0][1] - endpointDots[1][1]) > 100);
+await frame.executeJavaScript("Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Reset view').click()");
+await wait(800);
+assert.deepEqual(await visibleTags(), ['Board', 'Yellow wire', 'Blue wire']);
+console.log('PASS wire focus reveals two distinct endpoints and Reset view restores the overview');
 clearTimeout(timeout);board.shutdown();app.exit(0);
 }catch(e){console.error(e);board?.shutdown();app.exit(1);}});

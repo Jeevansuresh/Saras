@@ -31,30 +31,34 @@
   const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
   let mainStage = null;
+  const stageSizes = new WeakMap();
 
-  /** A HiDPI canvas as wide as the card. Returns { canvas, ctx, width, height, clear() }. */
+  /** A HiDPI canvas that scales to fit the card. Returns { canvas, ctx, width, height, clear() }. */
   function stage({ height = 260, width = null, background = null, parent = document.body } = {}) {
     const canvas = document.createElement("canvas");
-    const cssWidth = width || Math.max(240, Math.floor((parent.clientWidth || document.body.clientWidth || 440)));
+    const measuredWidth = parent.clientWidth - parseFloat(getComputedStyle(parent).paddingLeft)
+      - parseFloat(getComputedStyle(parent).paddingRight);
+    const drawingWidth = width || Math.max(440, Math.floor(measuredWidth));
     const ratio = window.devicePixelRatio || 1;
-    canvas.width = Math.round(cssWidth * ratio);
+    canvas.width = Math.round(drawingWidth * ratio);
     canvas.height = Math.round(height * ratio);
-    canvas.style.width = `${cssWidth}px`;
-    canvas.style.height = `${height}px`;
+    canvas.style.width = `${drawingWidth}px`;
+    canvas.style.height = "auto";
     canvas.style.display = "block";
     canvas.style.maxWidth = "100%";
     parent.appendChild(canvas);
     const ctx = canvas.getContext("2d");
+    stageSizes.set(canvas, { width: drawingWidth, height });
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     const result = {
-      canvas, ctx, width: cssWidth, height,
+      canvas, ctx, width: drawingWidth, height,
       clear() {
         ctx.save();
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         if (background) {
           ctx.fillStyle = background;
-          ctx.fillRect(0, 0, cssWidth, height);
-        } else ctx.clearRect(0, 0, cssWidth, height);
+          ctx.fillRect(0, 0, drawingWidth, height);
+        } else ctx.clearRect(0, 0, drawingWidth, height);
         ctx.restore();
       },
     };
@@ -117,8 +121,9 @@
       ctx.font = `400 ${size}px ${SANS}`;
       const labelWidth = ctx.measureText(label).width;
       ctx.restore();
-      const canvasWidth = ctx.canvas.clientWidth || ctx.canvas.width;
-      const canvasHeight = ctx.canvas.clientHeight || ctx.canvas.height;
+      const stageSize = stageSizes.get(ctx.canvas);
+      const canvasWidth = stageSize?.width || ctx.canvas.clientWidth || ctx.canvas.width;
+      const canvasHeight = stageSize?.height || ctx.canvas.clientHeight || ctx.canvas.height;
       let labelX = x2 + Math.cos(angle) * 12 + (Math.abs(Math.cos(angle)) < 0.5 ? 8 : 0);
       let labelY = y2 + Math.sin(angle) * 12 - (Math.abs(Math.sin(angle)) < 0.5 ? 10 : 0);
       // Work with the label's left edge, whatever the natural alignment.
@@ -146,7 +151,7 @@
   }
 
   function ground(ctx, y, { color = "#94a3b8", from = 0, to = null, hatch = true } = {}) {
-    const right = to === null ? ctx.canvas.width : to;
+    const right = to ?? stageSizes.get(ctx.canvas)?.width ?? ctx.canvas.width;
     withStyle(ctx, { strokeStyle: color, lineWidth: 2 }, () => {
       ctx.beginPath();
       ctx.moveTo(from, y);
@@ -292,7 +297,10 @@
 
   /** Axes inside box {x, y, w, h} (canvas pixels) for the ranges given. Returns {toX, toY} mappers. */
   function axes(ctx, { box: area, xMin = -5, xMax = 5, yMin = -5, yMax = 5, xLabel = "x", yLabel = "y", grid = true } = {}) {
-    const region = area || { x: 30, y: 10, w: ctx.canvas.clientWidth - 50 || 380, h: ctx.canvas.clientHeight - 40 || 220 };
+    const stageSize = stageSizes.get(ctx.canvas);
+    const width = stageSize?.width || ctx.canvas.clientWidth;
+    const height = stageSize?.height || ctx.canvas.clientHeight;
+    const region = area || { x: 30, y: 10, w: (width || 430) - 50, h: (height || 260) - 40 };
     const toX = (value) => region.x + ((value - xMin) / (xMax - xMin)) * region.w;
     const toY = (value) => region.y + region.h - ((value - yMin) / (yMax - yMin)) * region.h;
     withStyle(ctx, { strokeStyle: palette.grid, lineWidth: 1 }, () => {

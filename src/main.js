@@ -602,7 +602,7 @@ function createOverlayWindows() {
       }
     });
 
-    overlayWindows.push({ window: overlayWindow, displayBounds });
+    overlayWindows.push({ window: overlayWindow, displayBounds, displayId: display.id });
   }
 }
 
@@ -642,7 +642,13 @@ function scheduleTransientHideIfNeeded() {
   }, 250);
 }
 
+let indicatorDisplayId = null;
+
 function setVoiceState(newVoiceState) {
+  if (newVoiceState === "idle") indicatorDisplayId = null;
+  else if (voiceState === "idle" || newVoiceState === "listening") {
+    indicatorDisplayId = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;
+  }
   voiceState = newVoiceState;
   sendToCaptionWindow("chat-status", { state: voiceState });
   if (voiceState === "idle" || voiceState === "listening") sendChatHistory();
@@ -968,14 +974,18 @@ function stepBuddyAnimation() {
     buddyX: buddyPosition.x,
     buddyY: buddyPosition.y,
     headingRadians: buddyHeadingRadians,
-    // Show the triangle (not the spinner) while it flies to point at something.
-    voiceState: activePointingAnimation && voiceState === "processing" ? "idle" : voiceState,
+    voiceState,
+    showIdleIndicator: configuration.showSarasAlways,
     audioLevel: latestAudioLevel,
     pointingLabel,
     statusBubbleText,
   };
-  for (const { window } of overlayWindows) {
-    if (!isAppQuitting && !window.isDestroyed()) window.webContents.send("overlay-frame", frame);
+  const targetDisplayId = overlayWindows.some(({ displayId }) => displayId === indicatorDisplayId)
+    ? indicatorDisplayId : screen.getDisplayNearestPoint(cursorPoint).id;
+  for (const { window, displayId } of overlayWindows) {
+    if (!isAppQuitting && !window.isDestroyed()) {
+      window.webContents.send("overlay-frame", { ...frame, showVoiceIndicator: displayId === targetDisplayId });
+    }
   }
 }
 

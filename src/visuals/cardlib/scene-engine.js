@@ -30,13 +30,12 @@ document.body.append(stage);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setSize(Math.max(200, document.body.clientWidth), HEIGHT);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.domElement.style.cssText = "display:block;position:absolute;inset:0";
+renderer.domElement.style.cssText = "display:block;position:absolute;inset:0;width:100%;height:100%";
 stage.append(renderer.domElement);
 
 // Labels are HTML over the canvas: crisp text, real fonts, leader lines in SVG.
@@ -738,6 +737,7 @@ function holdersFor(target) {
 function startMotion(c, now = performance.now()) {
   const holders = holdersFor(c.target);
   if (!holders.length) return;
+  autoFit = true;
   // Rotation and scale happen about the given pivot, or the group's centre.
   let pivot = c.pivot ? new THREE.Vector3(...c.pivot) : null;
   if (!pivot && (c.rotate || c.scale)) {
@@ -758,12 +758,12 @@ function startMotion(c, now = performance.now()) {
     ease: motionEase[c.ease] || easeInOut,
     loop: c.loop || "none",
     follow: c.follow,
-    lastCenter: null,
   });
   replayButton.hidden = false;
 }
 
 function replayMotions() {
+  if (focusedWireId) setHot(null);
   motions.length = 0;
   clearSmoke();
   for (const holder of parts.values()) {
@@ -779,6 +779,8 @@ function replayMotions() {
 
 function updateMotions(now) {
   let active = false;
+  let moved = false;
+  const followed = new Set();
   for (let i = motions.length - 1; i >= 0; i -= 1) {
     const m = motions[i];
     if (now < m.start) { active = true; continue; }
@@ -796,24 +798,16 @@ function updateMotions(now) {
       motion.scale = from.scale * (1 + (m.scale - 1) * k);
       applyOffsets(holder);
     });
+    moved = true;
     if (m.follow) {
-      // Keep the moving object in frame: shift the camera with it.
-      const box = new THREE.Box3();
-      for (const holder of m.holders) if (!holder.userData.isEffect) box.union(meshBox(holder));
-      if (!box.isEmpty()) {
-        const center = box.getCenter(new THREE.Vector3());
-        if (m.lastCenter) {
-          const delta = center.clone().sub(m.lastCenter).multiplyScalar(0.85);
-          camera.position.add(delta);
-          controls.target.add(delta);
-        }
-        m.lastCenter = center;
+      for (const holder of m.holders) {
+        if (!holder.userData.isEffect && holder.parent === model) followed.add(holder);
       }
     }
     if (m.loop === "none" && raw >= 1) motions.splice(i, 1);
     active = true;
   }
-  return active;
+  return { active, moved, followed };
 }
 
 // ---------- camera ----------
@@ -821,18 +815,30 @@ function updateMotions(now) {
 const viewDirection = DEFAULT_VIEW.clone();
 let autoFit = true;
 let cameraTween = null;
+let motionSubjects = null;
 
-function fitTarget() {
+function fitTarget(holders = parts.values(), useCurrentScale = false, direction = viewDirection) {
   const box = new THREE.Box3();
-  for (const holder of parts.values()) if (!holder.userData.isEffect) box.union(meshBox(holder));
+  for (const holder of holders) {
+    if (holder.userData.isEffect || holder.parent !== model) continue;
+    holder.updateMatrixWorld(true);
+    box.union(useCurrentScale ? meshBoxAsIs(holder) : meshBox(holder));
+  }
   if (box.isEmpty()) return null;
   const center = box.getCenter(new THREE.Vector3());
-  const sphere = box.getBoundingSphere(new THREE.Sphere());
-  const fov = deg(camera.fov);
-  const aspect = camera.aspect || 1;
-  const fitFov = Math.min(fov, 2 * Math.atan(Math.tan(fov / 2) * aspect));
-  // Leave room for labels above and below.
-  const distance = (sphere.radius / Math.sin(fitFov / 2)) * 1.12;
+  const basis = new THREE.Matrix4().lookAt(direction, new THREE.Vector3(), camera.up);
+  const right = new THREE.Vector3().setFromMatrixColumn(basis, 0);
+  const up = new THREE.Vector3().setFromMatrixColumn(basis, 1);
+  const halfHeight = Math.tan(deg(camera.fov) / 2) * 0.8;
+  const halfWidth = halfHeight * camera.aspect;
+  const corner = new THREE.Vector3();
+  let distance = 0.05;
+  for (let i = 0; i < 8; i += 1) {
+    corner.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(center);
+    const depth = corner.dot(direction);
+    distance = Math.max(distance, depth + Math.abs(corner.dot(right)) / halfWidth,
+      depth + Math.abs(corner.dot(up)) / halfHeight);
+  }
   return { center, distance, box };
 }
 
@@ -844,13 +850,32 @@ function glideCamera(to, lookAt, duration = 700) {
   };
 }
 
+function setCameraRange(distance) {
+  camera.near = Math.max(0.01, distance / 100);
+  camera.far = Math.max(1, distance * 20);
+  camera.updateProjectionMatrix();
+}
+
+function frameMotion(dt) {
+  const offset = camera.position.clone().sub(controls.target);
+  const previousDistance = offset.length();
+  const direction = previousDistance > 0 ? offset.normalize() : viewDirection;
+  const target = fitTarget(motionSubjects || parts.values(), true, direction);
+  if (!target) return;
+  cameraTween = null;
+  // Zoom out immediately to prevent clipping and ease in as the bounds shrink.
+  const distance = Math.max(target.distance, THREE.MathUtils.damp(previousDistance, target.distance, 5, dt));
+  controls.target.copy(target.center);
+  camera.position.copy(target.center).addScaledVector(direction, distance);
+  setCameraRange(distance);
+}
+
 function fit(immediate = false) {
+  motionSubjects = null;
   const target = fitTarget();
   if (!target) return;
   const position = target.center.clone().add(viewDirection.clone().multiplyScalar(target.distance));
-  camera.near = Math.max(0.01, target.distance / 100);
-  camera.far = target.distance * 20;
-  camera.updateProjectionMatrix();
+  setCameraRange(target.distance);
   if (immediate) {
     camera.position.copy(position);
     controls.target.copy(target.center);
@@ -880,6 +905,8 @@ function updateStage(box) {
 }
 
 function resetView() {
+  if (focusedWireId) setHot(null);
+  needsRender = 3;
   viewDirection.copy(DEFAULT_VIEW);
   autoFit = true;
   fit();
@@ -891,13 +918,16 @@ replayButton.addEventListener("click", () => { replayMotions(); needsRender = 3;
 
 const labels = new Map(); // id -> { element, line, dot, color }
 let hotId = null;
+let focusedWireId = null;
 let nextTagColor = 0;
 
-function setLabel(holder) {
+function setLabel(holder, endpoint = null) {
   const c = holder.userData.command;
-  const existing = labels.get(c.id);
-  if (!c.label) {
-    if (existing) removeLabel(c.id);
+  const key = endpoint === null ? c.id : `${c.id}:${endpoint}`;
+  const label = endpoint === null ? c.label : c.endpointLabels?.[endpoint];
+  const existing = labels.get(key);
+  if (!label) {
+    if (existing) removeLabel(key);
     return;
   }
   const colorName = c.tag || existing?.colorName || tagOrder[nextTagColor++ % tagOrder.length];
@@ -908,8 +938,10 @@ function setLabel(holder) {
     dot: document.createElementNS(svgNS, "circle"),
   };
   entry.colorName = colorName;
+  entry.partId = c.id;
+  entry.endpoint = endpoint;
   const text = document.createElement("span");
-  text.textContent = c.label;
+  text.textContent = label;
   entry.element.replaceChildren(text);
   entry.element.style.setProperty("--mark", fill);
   entry.element.style.setProperty("--edge", edge);
@@ -922,7 +954,7 @@ function setLabel(holder) {
   if (!existing) {
     labelLayer.append(entry.element);
     leaderLayer.append(entry.line, entry.dot);
-    labels.set(c.id, entry);
+    labels.set(key, entry);
   }
 }
 
@@ -948,7 +980,8 @@ function layoutLabels() {
 
   // The model's footprint on screen.
   const modelBox = new THREE.Box3();
-  for (const holder of parts.values()) modelBox.union(meshBox(holder));
+  const focusedWire = parts.get(focusedWireId);
+  for (const holder of focusedWire ? [focusedWire] : parts.values()) modelBox.union(meshBox(holder));
   if (modelBox.isEmpty()) return;
   const rect = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
   for (let i = 0; i < 8; i += 1) {
@@ -963,10 +996,19 @@ function layoutLabels() {
 
   const items = [];
   for (const [id, entry] of labels) {
-    const holder = parts.get(id);
+    const holder = parts.get(entry.partId);
     if (!holder) continue;
-    const anchor = toScreen(meshBox(holder).getCenter(new THREE.Vector3()));
-    if (anchor.behind) { entry.element.classList.add("hidden"); entry.line.style.display = entry.dot.style.display = "none"; continue; }
+    const isEndpoint = entry.endpoint !== null;
+    const visible = isEndpoint ? entry.partId === focusedWireId : !focusedWireId;
+    let anchor;
+    if (visible && isEndpoint) {
+      const path = holder.userData.command.points;
+      const point = path[entry.endpoint === 0 ? 0 : path.length - 1];
+      anchor = toScreen(holder.children[0].children[0].localToWorld(new THREE.Vector3(...point)));
+    } else if (visible) {
+      anchor = toScreen(meshBox(holder).getCenter(new THREE.Vector3()));
+    }
+    if (!anchor || anchor.behind) { entry.element.classList.add("hidden"); entry.line.style.display = entry.dot.style.display = "none"; continue; }
     entry.element.classList.remove("hidden");
     entry.line.style.display = entry.dot.style.display = "";
     const w = entry.element.offsetWidth || 80;
@@ -1031,12 +1073,21 @@ function layoutLabels() {
 
 // ---------- highlight ----------
 
-function setHot(id) {
+const wireColors = new WeakMap();
+
+function setHot(id, wireCloseUp = false) {
   hotId = id;
+  focusedWireId = wireCloseUp ? id : null;
   for (const [partId, holder] of parts) {
     holder.traverse((node) => {
       if ((node.isMesh || node.isInstancedMesh) && node.material?.emissive) {
         node.material.emissive.set(partId === id ? 0x3a3000 : 0x000000);
+        if (holder.userData.command.shape === "tube") {
+          const material = node.material;
+          if (!wireColors.has(material)) wireColors.set(material, material.color.clone());
+          material.color.copy(wireColors.get(material));
+          if (focusedWireId && partId !== focusedWireId) material.color.multiplyScalar(0.3);
+        }
       }
     });
   }
@@ -1045,7 +1096,17 @@ function setHot(id) {
 function focusOn(id) {
   const holder = parts.get(id);
   if (!holder) return;
-  setHot(id);
+  const wireCloseUp = Boolean(holder.userData.command.endpointLabels);
+  setHot(id, wireCloseUp);
+  if (wireCloseUp) {
+    const direction = camera.position.clone().sub(controls.target).normalize();
+    const target = fitTarget([holder], true, direction);
+    if (!target) return;
+    autoFit = false;
+    setCameraRange(target.distance);
+    glideCamera(target.center.clone().addScaledVector(direction, target.distance), target.center);
+    return;
+  }
   const box = meshBox(holder);
   const center = box.getCenter(new THREE.Vector3());
   const whole = fitTarget();
@@ -1068,12 +1129,15 @@ function apply(c) {
       for (const holder of parts.values()) { model.remove(holder); disposeObject(holder); }
       for (const id of [...labels.keys()]) removeLabel(id);
       parts.clear();
+      cameraTween = null;
+      motionSubjects = null;
       motions.length = 0;
       playedMotions.length = 0;
       replayButton.hidden = true;
       clearSmoke();
       explodeAmount = explodeShown = 0;
       hotId = null;
+      focusedWireId = null;
       nextTagColor = 0;
       viewDirection.copy(DEFAULT_VIEW);
       autoFit = true;
@@ -1088,17 +1152,29 @@ function apply(c) {
       resolvePosition(holder);
       if (old) holder.userData.appearedAt = 0; // replacing: no pop
       setLabel(holder);
+      setLabel(holder, 0);
+      setLabel(holder, 1);
+      if (focusedWireId || hotId === c.id) setHot(hotId, Boolean(parts.get(focusedWireId)?.userData.command.endpointLabels));
       placeAll();
       if (autoFit) fit(parts.size === 1);
       break;
     }
     case "remove": {
       const holder = parts.get(c.id);
-      if (holder) { model.remove(holder); disposeObject(holder); parts.delete(c.id); removeLabel(c.id); }
+      if (holder) {
+        model.remove(holder);
+        disposeObject(holder);
+        parts.delete(c.id);
+        removeLabel(c.id);
+        removeLabel(`${c.id}:0`);
+        removeLabel(`${c.id}:1`);
+        if (hotId === c.id) setHot(null);
+      }
       placeAll();
       break;
     }
     case "camera": {
+      if (focusedWireId) setHot(null);
       const direction = new THREE.Vector3().fromArray(c.position).sub(new THREE.Vector3().fromArray(c.target));
       if (direction.lengthSq() > 1e-6) viewDirection.copy(direction.normalize());
       autoFit = true;
@@ -1144,18 +1220,25 @@ renderer.domElement.addEventListener("click", (event) => {
   if (!hit) return;
   let node = hit.object;
   while (node && !node.userData.command) node = node.parent;
-  if (node) { setHot(node.userData.command.id); needsRender = 2; }
+  if (node) {
+    const { id, endpointLabels } = node.userData.command;
+    if (endpointLabels) focusOn(id);
+    else setHot(id);
+    needsRender = 2;
+  }
 });
 
-new ResizeObserver(() => {
-  const width = Math.max(200, document.body.clientWidth);
-  renderer.setSize(width, HEIGHT);
+function resizeViewport() {
+  const width = Math.max(1, stage.clientWidth);
+  renderer.setSize(width, HEIGHT, false);
   camera.aspect = width / HEIGHT;
   camera.updateProjectionMatrix();
+  if (autoFit && motionSubjects) frameMotion(0);
+  else if (autoFit && motions.length === 0) fit();
   needsRender = 2;
-}).observe(document.body);
-camera.aspect = Math.max(200, document.body.clientWidth) / HEIGHT;
-camera.updateProjectionMatrix();
+}
+resizeViewport();
+new ResizeObserver(resizeViewport).observe(stage);
 
 // ---------- loop ----------
 
@@ -1175,12 +1258,14 @@ function tick(now) {
     if (t >= 1) cameraTween = null;
     animating = true;
   }
-  if (Math.abs(explodeShown - explodeAmount) > 0.001) {
+  const exploding = Math.abs(explodeShown - explodeAmount) > 0.001;
+  if (exploding) {
     explodeShown += (explodeAmount - explodeShown) * Math.min(1, dt * 6);
     placeAll();
     animating = true;
   }
-  if (updateMotions(now)) animating = true;
+  const motion = updateMotions(now);
+  if (motion.active) animating = true;
   if (smokeParticles.length) { updateSmoke(now, dt); animating = true; }
   for (const holder of parts.values()) {
     const { appearedAt, command } = holder.userData;
@@ -1206,6 +1291,10 @@ function tick(now) {
       inner.children[0].rotation[axis] += dt * command.spin;
       animating = true;
     }
+  }
+  if (autoFit && (motion.moved || exploding)) {
+    motionSubjects = motion.followed.size ? motion.followed : null;
+    frameMotion(dt);
   }
   controls.update();
   const fromBelow = camera.position.y < floor.position.y + 0.001;

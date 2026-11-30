@@ -16,7 +16,8 @@ const bubbleText = "#f9fafb";
 
 let latestFrame = null;
 let smoothedAudioLevel = 0;
-const waveformBarHistory = new Array(9).fill(0);
+const waveformBarHistory = new Array(7).fill(0);
+let previousVoiceState = "idle";
 
 function resizeCanvasToWindow() {
   const pixelRatio = window.devicePixelRatio || 1;
@@ -56,41 +57,55 @@ function drawBuddyTriangle(localX, localY, headingRadians, pulseScale) {
   drawingContext.restore();
 }
 
-function drawWaveform(localX, localY) {
-  const barWidth = 3;
-  const barGap = 2.5;
-  const maxBarHeight = 22;
-  waveformBarHistory.shift();
-  waveformBarHistory.push(smoothedAudioLevel);
+function drawVoiceIndicator(frame, timeMs) {
+  const state = frame.voiceState;
+  if (state !== previousVoiceState) {
+    waveformBarHistory.fill(0);
+    smoothedAudioLevel = 0;
+    previousVoiceState = state;
+  }
+  if (!frame.showVoiceIndicator || (state === "idle" && !frame.showIdleIndicator)) return;
 
+  const x = window.innerWidth / 2;
+  const y = 28;
   drawingContext.save();
-  drawingContext.fillStyle = bubbleBackground;
-  roundedRectanglePath(localX - 6, localY - maxBarHeight / 2 - 6, waveformBarHistory.length * (barWidth + barGap) + 10, maxBarHeight + 12, 10);
+  drawingContext.fillStyle = state === "idle" ? "rgba(17,24,39,0.72)" : bubbleBackground;
+  const width = state === "idle" ? 62 : 134;
+  roundedRectanglePath(x - width / 2, y - 14, width, 28, 14);
   drawingContext.fill();
-
-  drawingContext.fillStyle = buddyBlue;
-  waveformBarHistory.forEach((level, barIndex) => {
-    const barHeight = Math.max(3, Math.min(maxBarHeight, level * maxBarHeight * 4));
-    roundedRectanglePath(localX + barIndex * (barWidth + barGap), localY - barHeight / 2, barWidth, barHeight, 1.5);
-    drawingContext.fill();
-  });
-  drawingContext.restore();
-}
-
-function drawSpinner(localX, localY, timeMs) {
-  const spinnerRadius = 8;
-  const startAngle = (timeMs / 160) % (Math.PI * 2);
-  drawingContext.save();
-  drawingContext.lineWidth = 2.5;
-  drawingContext.lineCap = "round";
-  drawingContext.strokeStyle = "rgba(59,130,246,0.25)";
-  drawingContext.beginPath();
-  drawingContext.arc(localX, localY, spinnerRadius, 0, Math.PI * 2);
+  drawingContext.strokeStyle = "rgba(255,255,255,0.22)";
   drawingContext.stroke();
-  drawingContext.strokeStyle = buddyBlue;
-  drawingContext.beginPath();
-  drawingContext.arc(localX, localY, spinnerRadius, startAngle, startAngle + Math.PI * 1.2);
-  drawingContext.stroke();
+
+  drawingContext.fillStyle = bubbleText;
+  drawingContext.font = "600 12px Segoe UI, sans-serif";
+  drawingContext.textBaseline = "middle";
+
+  if (state === "idle") {
+    drawingContext.textAlign = "center";
+    drawingContext.fillText("Saras", x, y);
+  } else {
+    drawingContext.textAlign = "left";
+    const label = state === "listening" ? "Listening" : state === "processing" ? "Thinking" : "Speaking";
+    drawingContext.fillText(label, x - 16, y);
+    if (state === "processing") {
+      drawingContext.strokeStyle = "#93c5fd";
+      drawingContext.lineWidth = 2;
+      drawingContext.lineCap = "round";
+      drawingContext.beginPath();
+      drawingContext.arc(x - 39, y, 6, timeMs / 145, timeMs / 145 + Math.PI * 1.4);
+      drawingContext.stroke();
+    } else {
+      smoothedAudioLevel += (frame.audioLevel - smoothedAudioLevel) * 0.4;
+      waveformBarHistory.shift();
+      waveformBarHistory.push(smoothedAudioLevel);
+      drawingContext.fillStyle = "#93c5fd";
+      for (const [index, level] of waveformBarHistory.entries()) {
+        const height = 3 + Math.min(13, level * 48);
+        roundedRectanglePath(x - 51 + index * 4, y - height / 2, 2.5, height, 1.25);
+        drawingContext.fill();
+      }
+    }
+  }
   drawingContext.restore();
 }
 
@@ -360,6 +375,8 @@ function renderFrame(timeMs) {
   // Marks may be on this display even when the buddy is on another one.
   for (const mark of frame.screenMarks || []) drawScreenMark(mark);
 
+  drawVoiceIndicator(frame, timeMs);
+
   const localX = frame.buddyX - displayOriginX;
   const localY = frame.buddyY - displayOriginY;
 
@@ -369,19 +386,8 @@ function renderFrame(timeMs) {
     return;
   }
 
-  smoothedAudioLevel += (frame.audioLevel - smoothedAudioLevel) * 0.4;
-
   const pulseScale = frame.voiceState === "responding" ? 1 + Math.sin(timeMs / 180) * 0.08 : 1;
-
-  if (frame.voiceState === "processing") {
-    drawSpinner(localX + 8, localY + 8, timeMs);
-  } else {
-    drawBuddyTriangle(localX, localY, frame.headingRadians, pulseScale);
-  }
-
-  if (frame.voiceState === "listening") {
-    drawWaveform(localX + 24, localY + 10);
-  }
+  drawBuddyTriangle(localX, localY, frame.headingRadians, pulseScale);
 
   if (frame.pointingLabel) {
     drawTextBubble(localX + 20, localY + 20, frame.pointingLabel, true);

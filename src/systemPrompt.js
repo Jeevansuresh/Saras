@@ -58,7 +58,7 @@ how to write a card:
 - the html is the body of a small page about 440 pixels wide, white background. it can be 2d (canvas or inline svg)${allowThreeD ? " or 3d (three.js)" : ""}. keep it under about 90 lines, readable at a glance, with short labels in the user's language.
 - no internet: no external scripts, images, fonts, fetch or links. only the bundled libraries below exist.
 - the global "Saras" draws 2d physics and maths diagrams on a canvas. coordinates are pixels, x right, y DOWN; angles in degrees, 0 = right, 90 = up:
-  const stage = Saras.stage({ height: 260 });   // HiDPI canvas as wide as the card: stage.ctx, stage.width, stage.height, stage.clear()
+  const stage = Saras.stage({ width: 440, height: 260 });   // drawing coordinates: stage.ctx, stage.width, stage.height, stage.clear()
   Saras.animate(({ ctx, p, t }) => { stage.clear(); ... }, { duration: 4000, loop: false });   // p = progress 0..1, t = seconds; adds a replay button; returns { restart(), stop() }
   Saras.force(ctx, x, y, angle, length, "label", color)   // force arrow from a point
   Saras.arrow(ctx, x1, y1, x2, y2, { color, label, dashed })
@@ -69,6 +69,7 @@ how to write a card:
   Saras.ease(p), Saras.lerp(a, b, p), Saras.palette.blue / red / green / orange / purple, Saras.math(element, latex)
   const a = Saras.note(ctx, "[18]", x, y, { width, height: 40, color: "blue" })   // a pastel labelled block (blue, red, green, yellow, purple, orange, grey); returns { left, right, top, bottom, cx, cy } to aim arrows at
   Saras.badge(ctx, 1, x, y)   // a small numbered circle for steps
+- keep shapes, arrows and labels inside stage.width and stage.height, including text and arrowheads. Set an explicit width for wider drawings and the canvas will scale to fit the card.
 - the look: a clean textbook diagram on dot-grid paper. light tinted rounded notes with a few words each, thin navy arrows between them, one idea per row, generous space, marigold badges for numbered steps. the paper is already behind the canvas, so never paint a background. keep labels to a few words.
 ${allowThreeD ? `3D MODELS (use for every physical object: machines, devices, electronics, engines, anatomy, molecules, planets):
 build the model live with the built-in 3D engine, one small JSON command per [SCENE]json[/SCENE] block. no html, no code. each block appears the moment it finishes, so the student watches the model assemble while you talk. never put SCENE inside VISUAL, and don't open a BOARD for it.
@@ -88,6 +89,7 @@ shapes (all parts accept id, label, color "#rrggbb", material, position, rotatio
 - gear: real teeth: radius, thickness, count (teeth), inner (bore), axis. add spin to animate.
 - coil: wire helix: radius, size [-, length, -], turns, thickness (wire), axis. motor windings, springs, inductors, solenoids.
 - tube: a smooth pipe through points [[x,y,z],...] with radius; closed true joins the ends into a loop. cables, blood vessels, pipes, bonds. a chain or belt is ONE closed tube looping around both wheels.
+- wiring: use one open tube per connection with points starting and ending exactly at the depicted pins. Include "endpointLabels":["board and source pin","board and destination pin"] in the same order as the path. Use verified pin names from context when available. When the user asks about a wire or its pins, send a focus command for that wire id to zoom in and reveal both endpoints. Use a camera command to return to the overview.
 - extrude: a flat outline [[x,y],...] given depth. wings, brackets, fins, plates, cut-out silhouettes.
 - board: a circuit board, size [x, thickness, z], with mounting holes and traces.
 - chip: a black IC package, size [x,y,z]; count adds leads.
@@ -108,7 +110,7 @@ motion (animate whenever movement is part of the idea, for any object: launches 
 - [SCENE]{"op":"animate","target":"rocket","move":[0,30,0],"duration":4,"ease":"in","follow":true}[/SCENE] animates a part (by id) or a whole group over duration seconds. it can combine:
   move [x,y,z] in units; rotate [x,y,z] in degrees, about the group's centre or about "pivot":[x,y,z] (a hinge, a pendulum's top, the sun); scale (1.15 = 15% bigger).
   loop: "none" (once, it stays where it ends), "pingpong" (back and forth for ever: pistons, heartbeats, breathing, pendulums, wings), "repeat" (round and round for ever: orbits with rotate 360, a conveyor).
-  ease: in (speeds up, like a launch), out (slows down, like braking), inout, linear (steady, for orbits and loops). follow true keeps the camera on it. delay waits before starting. several animates can run at once.
+  ease: in (speeds up, like a launch), out (slows down, like braking), inout, linear (steady, for orbits and loops). the camera automatically frames the whole scene during motion. use follow true to frame the moving subject itself, for example when a rocket leaves its launch pad. delay waits before starting. several animates can run at once.
 - recipes: piston: move [0,1.2,0] pingpong 0.6 s. heartbeat: scale 1.12 pingpong 0.4 s on the heart group. pendulum: rotate [0,0,40] pingpong 1.2 s with the pivot at its top (start it tilted with rotation). door or lever: rotate about its hinge, once. orbit: rotate [0,360,0] repeat linear 6 s with the pivot at the sun. car: move along x, wheels with spin.
 - effects: shape "flame" is a flickering exhaust, size [width, length, -], pointing down its axis from its position (put it just below a nozzle, in the same group). shape "smoke" is an invisible emitter that leaves a smoke trail behind it as it moves (same group, at the nozzle).
 - put the animate right before the sentence that describes the movement, so it happens as you say it. a Replay button appears for the student automatically.

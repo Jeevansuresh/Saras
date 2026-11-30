@@ -6,7 +6,7 @@ Saras talks to Claude through a small Cloudflare Worker (`worker/`). The Worker 
 
 ## How it works
 
-1. Hold **Ctrl + Alt** and talk in Tamil, English, or a mix. The buddy shows a waveform while it records.
+1. Hold **Ctrl + Alt** and talk in Tamil, English, or a mix. The buddy shows a live waveform at the top center of your screen while it records.
 2. Let go. While you talk, your voice streams to Sarvam's live speech-to-text (`saaras:v4`, codemix mode), so the transcript is ready right away. Tamil words come back in Tamil script and English words in English. If the live connection fails, Saras uploads the recording instead.
 3. For a regular question, every display is captured once. For an area question, Saras captures only the selected display after you confirm. Saras's own protected windows are left out of captures.
 4. The screenshots and your words go to Claude through the Worker's `/chat` route. Claude replies in the same language mix you used.

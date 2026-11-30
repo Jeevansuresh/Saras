@@ -83,6 +83,29 @@ app.whenReady().then(async () => {
   await wait(400);
   fs.writeFileSync(path.join(outputFolder, "plane-phase2.png"), (await boardWindow.webContents.capturePage()).toPNG());
 
+  const [originalWidth, originalHeight] = boardWindow.getSize();
+  boardWindow.setSize(340, originalHeight);
+  board.reset("Narrow board");
+  board.addVisual(`<script>
+    const stage = Saras.stage({ height: 220 });
+    stage.ctx.fillRect(420, 10, 10, 10);
+    const scale = devicePixelRatio;
+    document.title = stage.ctx.getImageData(425 * scale, 15 * scale, 1, 1).data[3] === 255 ? "edge-visible" : "edge-clipped";
+  </script>`, "Full drawing");
+  let narrowFits = false;
+  for (let attempt = 0; attempt < 20 && !narrowFits; attempt += 1) {
+    await wait(200);
+    const frame = frames()[0];
+    if (frame) narrowFits = await withTimeout(frame.executeJavaScript(`(() => {
+      const canvas = document.querySelector("canvas");
+      if (!canvas || document.title !== "edge-visible") return false;
+      const bounds = canvas.getBoundingClientRect();
+      return bounds.right <= innerWidth && Math.abs(bounds.width / bounds.height - 2) < 0.02;
+    })()`), 1000, false);
+  }
+  check(narrowFits, "narrow board keeps the right edge visible and preserves the drawing aspect ratio");
+  boardWindow.setSize(originalWidth, originalHeight);
+
   // 2. A three.js card with orbit controls.
   board.reset("Volume of a cube");
   board.addVisual(cubeCard, "Drag to rotate");

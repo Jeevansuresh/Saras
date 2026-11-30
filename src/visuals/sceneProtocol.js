@@ -114,6 +114,10 @@ function validateSceneCommand(c) {
   if (outline) r.outline = outline;
   const path = points3D(c.points, 2, 96);
   if (path) r.points = path;
+  if (c.shape === "tube" && path && c.closed !== true && Array.isArray(c.endpointLabels)
+    && c.endpointLabels.length === 2 && c.endpointLabels.every((label) => typeof label === "string" && label.trim())) {
+    r.endpointLabels = c.endpointLabels.map((label) => label.trim().slice(0, 72));
+  }
 
   // Placement relative to another part, so Claude needn't compute coordinates.
   if (c.attach && typeof c.attach === "object" && isId(c.attach.to) && sides.has(c.attach.side)) {
