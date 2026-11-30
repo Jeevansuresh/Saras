@@ -386,6 +386,7 @@ function createHandler({ env = envFromProcess(), inlineCards = false, rateLimitE
       if (req.method === "POST" && route === "/api/transcribe") return await handleTranscribe(req, res, env, maxTranscribeBytes, rateLimitEnabled);
       return sendJson(res, 404, { error: "Not found" });
     } catch (error) {
+      console.error(`Saras ${req.method} ${req.url} failed:`, error);
       if (res.headersSent) return res.end();
       const status = error.status || 500;
       const message = status === 413 ? "Request body is over 4 MB. Reduce the frame or recording and try again."
