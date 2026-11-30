@@ -164,6 +164,63 @@
     arrow(ctx, x, y, x + Math.cos(radians) * length, y - Math.sin(radians) * length, { color, width: 3.5, label });
   }
 
+  // Progress is measured by distance, so the marker moves at a steady speed around bends.
+  function traverse(ctx, points, progress, { mode = "visit", color = palette.blue, width = 4 } = {}) {
+    if (!Number.isFinite(progress) || points.length < 2) return;
+    let total = 0;
+    const segments = [];
+    for (let index = 1; index < points.length; index += 1) {
+      const [x1, y1] = points[index - 1];
+      const [x2, y2] = points[index];
+      const length = Math.hypot(x2 - x1, y2 - y1);
+      if (!Number.isFinite(length)) return;
+      if (!length) continue;
+      segments.push({ x1, y1, x2, y2, length, start: total });
+      total += length;
+    }
+    if (!segments.length) return;
+    const distance = total * clamp(progress, 0, 1);
+    const position = (at) => {
+      const segment = segments.find(({ start, length }) => at <= start + length) || segments.at(-1);
+      const fraction = (at - segment.start) / segment.length;
+      return [lerp(segment.x1, segment.x2, fraction), lerp(segment.y1, segment.y2, fraction)];
+    };
+    const tip = position(distance);
+    withStyle(ctx, { strokeStyle: color, fillStyle: color, lineWidth: width }, () => {
+      ctx.beginPath();
+      ctx.moveTo(segments[0].x1, segments[0].y1);
+      for (const { x2, y2, start, length } of segments) {
+        if (start + length >= distance) break;
+        ctx.lineTo(x2, y2);
+      }
+      ctx.lineTo(...tip);
+      ctx.globalAlpha *= mode === "flow" ? 0.42 : 0.72;
+      ctx.stroke();
+    });
+    withStyle(ctx, { fillStyle: color, strokeStyle: "#ffffff", lineWidth: 1.4 }, () => {
+      const count = mode === "flow" ? Math.min(5, Math.floor(distance / 10)) : 0;
+      for (let index = count; index >= 0; index -= 1) {
+        const [x, y] = position(distance - index * 10);
+        ctx.beginPath();
+        ctx.arc(x, y, index === 0 ? width + 1 : Math.max(2, width * (1 - index * 0.1)), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    });
+    return tip;
+  }
+
+  // Reserve a readable spot for this badge beside the node or edge.
+  function valueChange(ctx, label, before, after, x, y, progress, { at = 1, size = 14 } = {}) {
+    const changed = before !== after && progress >= at;
+    const value = changed ? `${label}: ${before} → ${after}` : `${label}: ${before}`;
+    text(ctx, value, x, y, {
+      align: "center", size, bold: changed,
+      color: changed ? "#713f12" : palette.ink,
+      background: changed ? "#fef3c7" : "#fffdf9",
+    });
+  }
+
   function dashed(ctx, x1, y1, x2, y2, { color = palette.muted, width = 1.5 } = {}) {
     withStyle(ctx, { strokeStyle: color, lineWidth: width }, () => {
       ctx.setLineDash([6, 6]);
@@ -473,7 +530,7 @@
   }
 
   Object.assign(api, {
-    palette, stage, legend, animate, text, arrow, force, dashed, ground, box, note, badge, paper, ball, plane, car, axes, plot, math,
+    palette, stage, legend, animate, text, arrow, traverse, valueChange, force, dashed, ground, box, note, badge, paper, ball, plane, car, axes, plot, math,
     ease, lerp, clamp, toRadians, reportHeight: reportHeightSoon,
   });
   window.Saras = api;

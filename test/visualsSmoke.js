@@ -120,6 +120,35 @@ app.whenReady().then(async () => {
   await boardWindow.webContents.executeJavaScript("document.querySelector('.visual-navigation button:last-child').click()");
   check(await visibleTitle() === "Magnified detail", "Next view restores the close-up");
 
+  board.reset("Graph traversal");
+  board.addVisual(`<script>
+    const stage = Saras.stage({ width: 440, height: 220 });
+    const { ctx } = stage;
+    const path = [[32, 75], [132, 75], [132, 175]];
+    const samples = [];
+    const labels = [];
+    const fillText = ctx.fillText.bind(ctx);
+    ctx.fillText = (value, ...args) => { labels.push(value); fillText(value, ...args); };
+    Saras.animate(({ p }) => {
+      stage.clear();
+      Saras.arrow(ctx, 32, 75, 132, 75);
+      Saras.arrow(ctx, 132, 75, 132, 175);
+      if (p < 0.5) samples[0] = Saras.traverse(ctx, path, p, { mode: "flow" });
+      else samples[1] = Saras.traverse(ctx, path, p, { mode: "flow" });
+      Saras.valueChange(ctx, "ex", 0, 2, 230, 175, p);
+      if (p === 1 && samples[0]?.[0] > 32 && samples[0][0] < 132
+        && samples[1]?.[0] === 132 && samples[1][1] === 175
+        && labels[0] === "ex: 0" && labels.at(-1) === "ex: 0 \u2192 2") document.title = "flow-tested";
+    }, { duration: 900, stage });
+  </script>`, "Flow over two edges");
+  let flowPassed = false;
+  for (let attempt = 0; attempt < 25 && !flowPassed; attempt += 1) {
+    await wait(200);
+    const frame = frames()[0];
+    if (frame) flowPassed = await withTimeout(frame.executeJavaScript('document.title === "flow-tested"'), 1000, false);
+  }
+  check(flowPassed, "flow moves around the bend and highlights the changed value only on arrival");
+
   // 2. A three.js card with orbit controls.
   board.reset("Volume of a cube");
   board.addVisual(cubeCard, "Drag to rotate");
