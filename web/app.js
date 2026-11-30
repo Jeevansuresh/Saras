@@ -7,6 +7,10 @@ const visual = byId("visual");
 const stop = byId("stop");
 const status = byId("status");
 const record = byId("record");
+const preview = byId("screen-preview");
+const screenFrame = byId("screen-frame");
+const markerCanvas = byId("screen-markers");
+const screenStatus = byId("screen-status");
 let playback;
 let frame;
 let sceneFrame;
@@ -15,13 +19,60 @@ let cueIndex;
 let queuedCues;
 let recorder;
 let recordingLimit;
-let live = { chat: false, voice: false };
+let live = { anthropic: false, sarvam: false, chat: false, voice: false };
+let displayStream;
+let markerItems = [];
+let markerFade;
+let holdActive = false;
+let spaceHoldActive = false;
+let voiceStartPromise;
+let releasedFrame = null;
+let releaseCapturePromise = null;
 
 async function request(url, options) {
   const response = await fetch(url, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) {
+    const error = new Error(result.error);
+    error.status = response.status;
+    throw error;
+  }
   return result;
+}
+
+async function requestStream(url, options, onProgress) {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    let detail = {};
+    try { detail = await response.json(); } catch {}
+    const error = new Error(detail.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return response.json();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let reply;
+  const consume = (event) => {
+    const data = event.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trim();
+    if (!data) return;
+    const message = JSON.parse(data);
+    if (message.progress) onProgress?.(message.progress);
+    if (message.reply) reply = message.reply;
+    if (message.error) throw new Error(message.error);
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    pending += decoder.decode(value || new Uint8Array(), { stream: !done });
+    const events = pending.split(/\r?\n\r?\n/);
+    pending = events.pop() || "";
+    for (const event of events) consume(event);
+    if (done) break;
+  }
+  if (pending.trim()) consume(pending);
+  if (!reply) throw new Error("The answer stream ended before a reply arrived.");
+  return reply;
 }
 
 function resetBoard() {
@@ -31,11 +82,12 @@ function resetBoard() {
   pendingScene = [];
 }
 
-function showCard(url, name) {
+function showCard(url, name, documentHtml = null) {
   const card = document.createElement("iframe");
   card.title = name;
   card.setAttribute("sandbox", "allow-scripts");
-  card.src = url;
+  if (documentHtml) card.srcdoc = documentHtml;
+  else card.src = url;
   visual.replaceChildren(card);
   sceneFrame = null;
   frame = card;
@@ -85,13 +137,162 @@ function reveal(event) {
     else row.textContent = event.content;
     steps.append(row);
   }
-  if (event.type === "visual") showCard(event.url, event.title || "Diagram");
+  if (event.type === "visual") showCard(event.url, event.title || "Diagram", event.document || null);
   if (event.type === "scene") revealScene(event.command);
+  if (event.type === "mark") addScreenMarker({ type: "mark", ...event, frameSize: currentFrameSize });
   if (event.type === "cue" && frame) {
     const cue = { type: "saras-cue", index: cueIndex++, name: event.name };
     if (queuedCues) queuedCues.push(cue);
     else frame.contentWindow.postMessage(cue, "*");
   }
+}
+
+let currentFrameSize = null;
+
+function clearScreenMarkers() {
+  markerItems = [];
+  clearTimeout(markerFade);
+  markerCanvas.classList.remove("fading");
+  drawScreenMarkers();
+}
+
+function addScreenMarker(marker) {
+  if (!marker.frameSize || screenFrame.hidden) return;
+  markerItems.push(marker);
+  markerCanvas.classList.remove("fading");
+  clearTimeout(markerFade);
+  drawScreenMarkers();
+  markerFade = setTimeout(() => markerCanvas.classList.add("fading"), 6500);
+}
+
+function drawScreenMarkers() {
+  const bounds = screenFrame.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const ratio = window.devicePixelRatio || 1;
+  markerCanvas.width = Math.round(bounds.width * ratio);
+  markerCanvas.height = Math.round(bounds.height * ratio);
+  const context = markerCanvas.getContext("2d");
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, bounds.width, bounds.height);
+  const sourceWidth = preview.videoWidth;
+  const sourceHeight = preview.videoHeight;
+  if (!sourceWidth || !sourceHeight) return;
+  const scale = Math.min(bounds.width / sourceWidth, bounds.height / sourceHeight);
+  const offsetX = (bounds.width - sourceWidth * scale) / 2;
+  const offsetY = (bounds.height - sourceHeight * scale) / 2;
+  const point = (x, y) => [offsetX + x * scale, offsetY + y * scale];
+  context.strokeStyle = "#ffcc4d";
+  context.fillStyle = "#ffcc4d";
+  context.lineWidth = 3;
+  context.font = "600 14px system-ui";
+  context.shadowColor = "#161914";
+  context.shadowBlur = 4;
+  for (const item of markerItems) {
+    const size = item.frameSize || currentFrameSize;
+    if (!size?.width || !size?.height) continue;
+    const factorX = sourceWidth / size.width;
+    const factorY = sourceHeight / size.height;
+    if (item.type === "point") {
+      const [x, y] = point(item.coordinate.x * factorX, item.coordinate.y * factorY);
+      context.beginPath(); context.arc(x, y, 8, 0, Math.PI * 2); context.fill();
+      context.beginPath(); context.arc(x, y, 15, 0, Math.PI * 2); context.stroke();
+      if (item.label) context.fillText(item.label, x + 13, y - 12);
+      continue;
+    }
+    const [a, b, c, d] = item.numbers;
+    const [x1, y1] = point(a * factorX, b * factorY);
+    context.beginPath();
+    if (item.kind === "circle") context.ellipse(x1, y1, Math.max(2, c * factorX), Math.max(2, c * factorY), 0, 0, Math.PI * 2);
+    else if (item.kind === "box") context.rect(x1, y1, c * factorX, d * factorY);
+    else {
+      const [x2, y2] = point(c * factorX, d * factorY);
+      context.moveTo(x1, y1); context.lineTo(x2, y2);
+      if (item.kind === "arrow") {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        context.lineTo(x2 - 10 * Math.cos(angle - .45), y2 - 10 * Math.sin(angle - .45));
+        context.moveTo(x2, y2); context.lineTo(x2 - 10 * Math.cos(angle + .45), y2 - 10 * Math.sin(angle + .45));
+      }
+    }
+    context.stroke();
+    if (item.label) context.fillText(item.label, x1 + 6, y1 - 7);
+  }
+}
+
+window.addEventListener("resize", drawScreenMarkers);
+new ResizeObserver(drawScreenMarkers).observe(screenFrame);
+preview.addEventListener("loadedmetadata", drawScreenMarkers);
+
+function stopSharing(message = "Screen sharing stopped.") {
+  const stream = displayStream;
+  displayStream = null;
+  stream?.getTracks().forEach((track) => track.stop());
+  preview.srcObject = null;
+  screenFrame.hidden = true;
+  byId("stop-share").hidden = true;
+  byId("share").disabled = false;
+  screenStatus.textContent = message;
+  clearScreenMarkers();
+}
+
+byId("share").addEventListener("click", async () => {
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    screenStatus.textContent = "Screen sharing isn’t supported in this browser.";
+    return;
+  }
+  try {
+    // This call must stay directly inside the Share screen click handler.
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    displayStream = stream;
+    preview.srcObject = stream;
+    screenFrame.hidden = false;
+    byId("share").disabled = true;
+    byId("stop-share").hidden = false;
+    screenStatus.textContent = "Sharing is on. Saras captures a frame only when you ask.";
+    stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+      if (displayStream === stream) stopSharing("Screen sharing ended.");
+    }, { once: true });
+    await preview.play().catch(() => {});
+    drawScreenMarkers();
+  } catch (error) {
+    screenStatus.textContent = ["NotAllowedError", "AbortError"].includes(error.name)
+      ? "Screen sharing was cancelled. Choose Share screen when you’re ready."
+      : "Couldn’t start screen sharing. Try again from localhost or HTTPS.";
+  }
+});
+byId("stop-share").addEventListener("click", () => stopSharing());
+
+function encodeCanvas(canvas, quality) {
+  return new Promise((resolve, reject) => canvas.toBlob(async (blob) => {
+    if (!blob) return reject(new Error("Could not capture the shared screen."));
+    const dataUrl = await new Promise((done, fail) => {
+      const reader = new FileReader();
+      reader.onload = () => done(reader.result);
+      reader.onerror = fail;
+      reader.readAsDataURL(blob);
+    });
+    resolve({ base64: String(dataUrl).split(",")[1], width: canvas.width, height: canvas.height, canvas });
+  }, "image/jpeg", quality));
+}
+
+async function captureFrame(maxEdge = 1568, quality = 0.8) {
+  if (!displayStream || !preview.videoWidth || !preview.videoHeight) return null;
+  const factor = Math.min(1, maxEdge / Math.max(preview.videoWidth, preview.videoHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(preview.videoWidth * factor));
+  canvas.height = Math.max(1, Math.round(preview.videoHeight * factor));
+  canvas.getContext("2d").drawImage(preview, 0, 0, canvas.width, canvas.height);
+  return encodeCanvas(canvas, quality);
+}
+
+async function shrinkFrame(image) {
+  const source = image.canvas;
+  if (!source) throw new Error("Could not resize the screen frame.");
+  const factor = Math.min(1, 1280 / Math.max(source.width, source.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(source.width * factor));
+  canvas.height = Math.max(1, Math.round(source.height * factor));
+  canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+  return encodeCanvas(canvas, 0.62);
 }
 
 function narrate(text, signal, clip) {
@@ -169,18 +370,43 @@ async function play(load, heading) {
       reveal(event);
       offset = event.offset;
     }
-    if (!current.signal.aborted) await narrateThrough(reply.speakable.length);
+    if (!current.signal.aborted) {
+      await narrateThrough(reply.speakable.length);
+      if (reply.pointing?.coordinate) addScreenMarker({ type: "point", ...reply.pointing, frameSize: reply.frameSize });
+    }
   } catch (error) {
-    if (!current.signal.aborted) caption.textContent = error.message;
+    if (!current.signal.aborted) {
+      caption.textContent = error.message;
+      status.textContent = error.message;
+    }
   } finally {
     if (playback === current) stopPlayback();
   }
 }
 
-function ask(question) {
-  return play((signal) => request("/api/ask", {
-    signal, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question }),
-  }), question);
+function ask(question, image) {
+  clearScreenMarkers();
+  currentFrameSize = null;
+  const send = (signal, frameImage) => requestStream("/api/ask", {
+    signal,
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question, ...(frameImage ? { image: { base64: frameImage.base64, width: frameImage.width, height: frameImage.height } } : {}) }),
+  }, (progress) => { caption.textContent = progress; status.textContent = "Saras is thinking…"; });
+  return play(async (signal) => {
+    try {
+      const reply = await send(signal, image);
+      currentFrameSize = reply.frameSize || null;
+      return reply;
+    } catch (error) {
+      if (error.status !== 413 || !image) throw error;
+      status.textContent = "Resizing the frame and retrying…";
+      image = await shrinkFrame(image);
+      const reply = await send(signal, image);
+      currentFrameSize = reply.frameSize || null;
+      return reply;
+    }
+  }, question);
 }
 
 for (const button of document.querySelectorAll("[data-demo]")) {
@@ -190,57 +416,144 @@ stop.addEventListener("click", stopPlayback);
 byId("ask").addEventListener("submit", (event) => {
   event.preventDefault();
   const question = byId("question").value.trim();
-  if (live.chat && question) void ask(question);
+  if (question) void captureFrame().then((image) => ask(question, image)).catch((error) => { status.textContent = error.message; });
 });
 
-record.addEventListener("click", async () => {
-  if (recorder?.state === "recording") { recorder.stop(); return; }
-  record.disabled = true;
+async function beginVoiceHold() {
+  if (holdActive || recorder?.state === "recording") return;
+  if (!live.voice) {
+    status.textContent = !live.sarvam ? "Sarvam key not set. Use typing instead." : "key not set: Anthropic is needed for live answers.";
+    return;
+  }
+  holdActive = true;
+  releasedFrame = null;
+  releaseCapturePromise = null;
+  record.classList.add("recording");
+  record.textContent = "Listening… release to send";
+  status.textContent = "Listening…";
   let stream;
   try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error("The microphone requires localhost or HTTPS.");
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const chunks = [];
-    recorder = new MediaRecorder(stream);
-    const session = recorder;
-    session.addEventListener("dataavailable", ({ data }) => { if (data.size) chunks.push(data); });
-    session.addEventListener("stop", async () => {
-      clearTimeout(recordingLimit);
-      stream.getTracks().forEach((track) => track.stop());
-      record.disabled = true;
-      record.textContent = "Record question";
-      status.textContent = "Transcribing…";
-      try {
-        const form = new FormData();
-        const mime = session.mimeType;
-        const extension = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
-        form.append("file", new Blob(chunks, { type: mime }), "question." + extension);
-        form.append("model", "saaras:v4");
-        form.append("mode", "codemix");
-        form.append("language_code", "hi-IN");
-        const { transcript } = await request("/api/transcribe", { method: "POST", body: form });
-        if (!transcript?.trim()) throw new Error("No speech detected.");
-        byId("question").value = transcript;
-        status.textContent = "Live question ready";
-        void ask(transcript);
-      } catch (error) { status.textContent = error.message; }
-      finally { record.disabled = !live.voice; }
-    }, { once: true });
-    session.start();
-    recordingLimit = setTimeout(() => { if (session.state === "recording") session.stop(); }, 25000);
-    record.disabled = false;
-    record.textContent = "Send recording";
-    status.textContent = "Listening…";
+    voiceStartPromise = (async () => {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("The microphone requires localhost or HTTPS.");
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks = [];
+      const session = new MediaRecorder(stream);
+      recorder = session;
+      session.addEventListener("dataavailable", ({ data }) => { if (data.size) chunks.push(data); });
+      session.addEventListener("stop", async () => {
+        clearTimeout(recordingLimit);
+        stream.getTracks().forEach((track) => track.stop());
+        record.classList.remove("recording");
+        record.textContent = "Hold to talk";
+        status.textContent = "Transcribing…";
+        try {
+          const form = new FormData();
+          const mime = session.mimeType;
+          const extension = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+          form.append("file", new Blob(chunks, { type: mime }), "question." + extension);
+          form.append("model", "saaras:v4");
+          form.append("mode", "codemix");
+          form.append("language_code", "hi-IN");
+          const { transcript } = await request("/api/transcribe", { method: "POST", body: form });
+          if (!transcript?.trim()) throw new Error("No speech detected.");
+          byId("question").value = transcript;
+          status.textContent = "Sending question…";
+          void ask(transcript, session.frame || null);
+        } catch (error) { status.textContent = error.message; }
+        finally { recorder = null; }
+      }, { once: true });
+      session.start();
+      if (!holdActive) {
+        if (releaseCapturePromise) await releaseCapturePromise;
+        session.frame = releasedFrame;
+        session.stop();
+      }
+      else recordingLimit = setTimeout(() => { if (holdActive) void endVoiceHold(); }, 25000);
+    })();
+    await voiceStartPromise;
   } catch (error) {
     stream?.getTracks().forEach((track) => track.stop());
     status.textContent = error.message;
-    record.disabled = !live.voice;
+    record.classList.remove("recording");
+    record.textContent = "Hold to talk";
+    holdActive = false;
+  } finally {
+    voiceStartPromise = null;
   }
+}
+
+async function endVoiceHold() {
+  if (!holdActive) return;
+  holdActive = false;
+  record.classList.remove("recording");
+  record.textContent = "Hold to talk";
+  clearTimeout(recordingLimit);
+  status.textContent = "Capturing frame…";
+  releaseCapturePromise = captureFrame().catch(() => null);
+  releasedFrame = await releaseCapturePromise;
+  if (recorder?.state === "recording") {
+    recorder.frame = releasedFrame;
+    recorder.stop();
+  }
+}
+
+record.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || record.disabled) return;
+  event.preventDefault();
+  record.setPointerCapture(event.pointerId);
+  void beginVoiceHold();
+});
+record.addEventListener("pointerup", (event) => { event.preventDefault(); void endVoiceHold(); });
+record.addEventListener("pointercancel", () => { void endVoiceHold(); });
+record.addEventListener("lostpointercapture", () => { void endVoiceHold(); });
+
+function isTypingTarget(target) {
+  return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+}
+window.addEventListener("keydown", (event) => {
+  if (event.code !== "Space" || isTypingTarget(event.target)) return;
+  event.preventDefault();
+  if (!event.repeat) { spaceHoldActive = true; void beginVoiceHold(); }
+});
+window.addEventListener("keyup", (event) => {
+  if (event.code !== "Space" || !spaceHoldActive) return;
+  event.preventDefault();
+  spaceHoldActive = false;
+  void endVoiceHold();
 });
 
 request("/api/status").then((availability) => {
   live = availability;
-  byId("question").disabled = byId("send").disabled = !live.chat;
-  record.disabled = !live.voice;
-  status.textContent = live.voice ? "Live voice ready" : live.chat ? "Microphone key not set" : "Live question key not set. The demos are ready to play.";
+  const gated = availability.accessRequired && !availability.authorized;
+  byId("access-gate").hidden = !gated;
+  byId("question").disabled = byId("send").disabled = gated;
+  record.disabled = !live.voice || gated;
+  status.textContent = gated ? "Enter the judge access code to use live questions." : live.voice ? "Live voice ready" : !live.sarvam
+    ? "Sarvam key not set; use typing for live questions. Demos and screen sharing are ready."
+    : "key not set for live questions; the demos and screen sharing are ready.";
 }).catch(() => { status.textContent = "Live service unavailable."; });
+
+byId("access-gate").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const message = byId("access-status");
+  message.textContent = "Checking access code…";
+  try {
+    await request("/api/access", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: byId("access-code").value }),
+    });
+    const availability = await request("/api/status");
+    live = availability;
+    byId("access-code").value = "";
+    byId("access-gate").hidden = true;
+    byId("question").disabled = byId("send").disabled = false;
+    record.disabled = !live.voice;
+    message.textContent = "Access granted.";
+    status.textContent = live.voice ? "Live voice ready" : !live.sarvam
+      ? "Sarvam key not set; use typing for live questions. Demos and screen sharing are ready."
+      : "key not set for live questions; the demos and screen sharing are ready.";
+  } catch (error) {
+    message.textContent = error.status === 401 ? error.message : "Could not check the code. Try again.";
+    byId("access-code").select();
+  }
+});

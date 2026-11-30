@@ -6,8 +6,10 @@
   "main": "src/main.js",
   "private": true,
   "license": "MIT",
+  "engines": { "node": "24.x" },
   "scripts": {
     "start": "electron .",
+    "build:vercel": "node scripts/build-vercel.cjs",
     "demo:desktop": "electron . --desktop-demo",
     "worker": "cd worker && npx wrangler dev --port 8787",
     "test": "node --test test/*.test.js",

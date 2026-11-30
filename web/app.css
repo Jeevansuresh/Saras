@@ -25,6 +25,18 @@ button { cursor: pointer; background: #fffdf5; color: #222620; }
 button:disabled { cursor: default; opacity: .58; }
 .primary { color: white; background: #253e35; border-color: #253e35; }
 .board { min-height: 240px; border: 1px solid #d6d0bc; border-radius: 16px; background: #fffcf3; padding: clamp(12px, 4vw, 24px); }
+.screen-share { margin-top: 20px; padding: clamp(12px, 4vw, 24px); border: 1px solid #d6d0bc; border-radius: 16px; background: #fffcf3; }
+.screen-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.screen-heading p { margin: 5px 0 0; color: #54564a; }
+.screen-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 62vh; margin-top: 14px; overflow: hidden; border-radius: 10px; background: #171914; }
+#screen-preview, #screen-markers { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+#screen-preview { object-fit: contain; }
+#screen-markers { pointer-events: none; opacity: 1; transition: opacity 1s ease; }
+#screen-markers.fading { opacity: 0; }
+#screen-status { margin: 8px 0 0; color: #54564a; font-size: .875rem; }
+.hold-to-talk { min-width: 180px; min-height: 58px; font-weight: 700; touch-action: none; user-select: none; }
+.hold-to-talk.recording { color: #fff; background: #a43824; border-color: #a43824; }
+.hold-hint { width: 100%; margin: 5px 0 0; color: #54564a; font-size: .875rem; }
 .board-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 h2 { margin: 0; font: 600 1.35rem Georgia, serif; }
 #caption { color: #42443b; min-height: 2.8em; }
@@ -34,5 +46,8 @@ iframe { display: block; width: 100%; height: 350px; border: 1px solid #e7dfcc; 
 iframe.scene { height: 430px; }
 #ask { margin-top: 20px; }
 #ask label { display: block; font-weight: 600; margin-bottom: 8px; }
+#access-gate { margin-top: 12px; }
+#access-gate label { display: block; font-weight: 600; margin-bottom: 8px; }
 input { flex: 1 1 240px; min-width: 0; }
 #status { margin: 7px 0 0; font-size: .875rem; }
+@media (max-width: 600px) { .screen-heading { align-items: flex-start; flex-direction: column; } .screen-frame { max-height: 45vh; } }

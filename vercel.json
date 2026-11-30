@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build:vercel",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/*.js": {
+      "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
+    },
+    "api/card/*.js": {
+      "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
+    },
+    "api/ask.js": {
+      "maxDuration": 60,
+      "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
+    },
+    "api/transcribe.js": {
+      "maxDuration": 60,
+      "includeFiles": "{src/**/*,worker/src/**/*,web/*.json,web/*.cjs,src/visuals/cardlib/saras-draw.js,node_modules/katex/dist/katex.min.js}"
+    }
+  },
+  "rewrites": [
+    { "source": "/scene", "destination": "/api/scene" },
+    { "source": "/card/:id", "destination": "/api/card/:id" }
+  ]
+}

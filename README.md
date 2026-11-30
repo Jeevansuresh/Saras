@@ -101,25 +101,39 @@ npm run demo:desktop
 
 This opens the actual Saras desktop app and plays a narrated flight demonstration on the native board. No Worker, API keys, or `.env` file are required for this example. For live questions about your own screen, follow the Windows setup below and run `npm start`.
 
-## Hackathon submission · Docker Compose
+## Run it
 
-From the repository root, run:
+From the repository root, no keys or `.env` file are needed to start the demos and screen sharing. For live questions, copy the example and add your own keys:
 
 ```sh
-docker compose up --build
+cp .env.example .env
+# Add ANTHROPIC_API_KEY and SARVAM_API_KEY to .env, then:
+docker compose up
 ```
 
-Open **http://localhost:8080**. The browser demo includes a 3D rocket launch, 3D gears, a leaf-to-chlorophyll walkthrough, flight forces, and a worked integral. All five play without credentials or an environment file. The bundled examples include prerecorded Hindi narration from Sarvam and matching captions. The browser demo does not capture your screen.
+Open **http://localhost:8080**. Without an Anthropic key, live questions show **key not set**; without a Sarvam key, voice shows **Sarvam key not set** and you can type instead. The bundled demos play without keys.
 
-Optional live questions: copy `.env.example` to `.env`, set `ANTHROPIC_API_KEY` for typed questions and `SARVAM_API_KEY` for microphone transcription, then rerun Compose. Browser microphone access needs localhost or HTTPS. The Windows desktop version below uses its existing `worker/.dev.vars` file and provides the desktop overlay, screen capture, and 3D board.
+Live Vercel app: `<VERCEL_URL>`
+
+### Deploy the web version to Vercel
+
+Import this repository as a Vercel project with the repository root as the project root. Set `ANTHROPIC_API_KEY`, `SARVAM_API_KEY`, `SARAS_MODEL` (for example `claude-sonnet-5-5`), and a private `ACCESS_CODE` in the Vercel project settings. Optionally set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for a shared 30-per-hour rate limit; without them, Vercel instances use a best-effort in-memory limiter. Deploy with the configured `npm run build:vercel` build command and `dist` output directory from `vercel.json`. The deployed HTTPS URL supports screen sharing and microphone capture.
+
+The Windows desktop app is the full edition: it sees your whole screen and uses **Ctrl + Alt** to talk; it is shown in our demo video.
+
+### Web version: sharing your screen
+
+Open the web app at **http://localhost:8080** and choose **Share screen**. Pick a window, screen, or browser tab (for example, a PDF tab); the live preview appears on the page. Hold **Space** or **Hold to talk** while speaking, then release to send the transcript and a frame from that moment. Typed questions also attach the current frame. Choose **Stop sharing** or stop from the browser's sharing bar at any time.
+
+Screen sharing and frame capture work without API keys. Live answers need `ANTHROPIC_API_KEY`; speech transcription also needs `SARVAM_API_KEY`. Without keys, the prerecorded demos still work, and trying to ask live displays **key not set**. Frames are sent as JPEGs with a 1,568-pixel maximum long edge; an oversized request is reduced and retried once. The Compose port is bound to `127.0.0.1:8080`, so use the localhost URL above: browsers allow `getDisplayMedia` on localhost or HTTPS, but not on a plain HTTP LAN address.
 
 ## Setup
 
 **1. Worker keys.** Create `worker/.dev.vars`. It is already gitignored.
 
 ```
-ANTHROPIC_API_KEY=sk-ant-...
-SARVAM_API_KEY=sk_...
+ANTHROPIC_API_KEY=your_anthropic_key
+SARVAM_API_KEY=your_sarvam_key
 ```
 
 - `ANTHROPIC_API_KEY` is required.
