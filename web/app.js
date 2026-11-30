@@ -42,6 +42,17 @@ let voiceStartPromise;
 let releasedFrame = null;
 let releaseCapturePromise = null;
 
+function setRecordCopy(label, hint) {
+  const labelNode = record.querySelector(".hold-label");
+  const hintNode = record.querySelector(".hold-subtitle");
+  if (!labelNode || !hintNode) {
+    record.textContent = label;
+    return;
+  }
+  labelNode.textContent = label;
+  hintNode.textContent = hint;
+}
+
 async function request(url, options) {
   const response = await fetch(url, options);
   const result = await response.json();
@@ -480,7 +491,12 @@ function ask(question, image) {
 }
 
 for (const button of document.querySelectorAll("[data-demo]")) {
-  button.addEventListener("click", () => play((signal) => request("/api/demo?id=" + button.dataset.demo, { signal }), button.textContent));
+  button.addEventListener("click", () => {
+    for (const option of document.querySelectorAll("[data-demo]")) {
+      option.setAttribute("aria-pressed", String(option === button));
+    }
+    play((signal) => request("/api/demo?id=" + button.dataset.demo, { signal }), button.dataset.label || button.textContent.trim());
+  });
 }
 byId("ask").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -498,7 +514,7 @@ async function beginVoiceHold() {
   releasedFrame = null;
   releaseCapturePromise = null;
   record.classList.add("recording");
-  record.textContent = "Listening… release to send";
+  setRecordCopy("Listening…", "Release to send");
   status.textContent = "Listening…";
   let stream;
   try {
@@ -513,7 +529,7 @@ async function beginVoiceHold() {
         clearTimeout(recordingLimit);
         stream.getTracks().forEach((track) => track.stop());
         record.classList.remove("recording");
-        record.textContent = "Hold to talk";
+        setRecordCopy("Hold to talk", "Release to send");
         status.textContent = "Transcribing…";
         try {
           const form = new FormData();
@@ -545,7 +561,7 @@ async function beginVoiceHold() {
     stream?.getTracks().forEach((track) => track.stop());
     status.textContent = error.message;
     record.classList.remove("recording");
-    record.textContent = "Hold to talk";
+    setRecordCopy("Hold to talk", "Release to send");
     holdActive = false;
   } finally {
     voiceStartPromise = null;
@@ -556,7 +572,7 @@ async function endVoiceHold() {
   if (!holdActive) return;
   holdActive = false;
   record.classList.remove("recording");
-  record.textContent = "Hold to talk";
+  setRecordCopy("Hold to talk", "Release to send");
   clearTimeout(recordingLimit);
   status.textContent = "Capturing frame…";
   releaseCapturePromise = captureFrame().catch(() => null);

@@ -12,21 +12,103 @@
 </head>
 <body>
   <main>
-    <header><strong>Saras</strong><span>Visual tutor</span></header>
-    <section class="intro">
-      <h1>Ask about what’s on your screen.</h1>
+    <header class="site-header">
+      <a class="wordmark" href="/" aria-label="Saras home">Saras</a>
+      <span class="edition-label">Visual tutor <span aria-hidden="true">·</span> Browser edition</span>
+    </header>
+
+    <section class="intro" aria-labelledby="intro-title">
+      <p class="eyebrow">A curious mind, right beside you</p>
+      <h1 id="intro-title">Ask about what’s on your screen.</h1>
       <p class="product-intro">Saras is a voice-first desktop tutor for Windows. Keep your textbook, lecture notes, or problem open. Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> and ask about what you see in Hindi, English, or a mix. Saras answers out loud, points to the relevant spot, and builds a visual explanation alongside your work.</p>
       <div class="intro-video">
         <iframe src="https://www.youtube-nocookie.com/embed/YRmkJcnSGag" title="Saras demo video" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
       </div>
+      <p class="video-note"><strong>See the full desktop experience.</strong> The video above shows how Saras actually works on Windows: it can see your whole screen, respond to <kbd>Ctrl</kbd> + <kbd>Alt</kbd>, and build a visual answer as it speaks.</p>
       <ul class="desktop-features">
         <li><strong>Show Saras where you’re stuck.</strong> Select a region with <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd>, or press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> to circle a detail as you speak.</li>
         <li><strong>See the working as you hear it.</strong> The board reveals equations one step at a time, animates forces and moving parts, and switches between overview and close-up diagrams as the explanation develops.</li>
         <li><strong>Explore in 3D and ask follow-ups.</strong> Enable <strong>3D diagrams</strong> in the tray to rotate and inspect models. Keep asking about the same topic by voice or in the chat window.</li>
       </ul>
       <p class="screen-disclosure"><strong>Screen sharing disclosure.</strong> In this web version, Saras only sees a shared window or tab when you choose to share it. It captures one frame when you ask and does not continuously record your screen.</p>
-      <section class="desktop-setup" aria-labelledby="desktop-title">
-        <h2 id="desktop-title">Run Saras on Windows</h2>
+    </section>
+
+    <section class="examples" aria-labelledby="examples-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Start exploring</p>
+          <h2 id="examples-title">Try a guided example</h2>
+        </div>
+        <span class="demo-badge"><span class="status-dot" aria-hidden="true"></span> Plays instantly · no keys needed</span>
+      </div>
+      <p class="examples-note">The short answers below use prerecorded Hindi narration and demonstrate parts of the real Saras experience, including step-by-step working, animated explanations, and interactive 3D views.</p>
+      <div class="demo-grid" aria-label="Sample questions">
+        <button data-demo="flight" data-label="How does a plane fly?" class="demo-card" aria-pressed="false"><span class="demo-index">01 <span>FLIGHT</span></span><span class="demo-name">How does a plane fly?</span><span class="demo-arrow" aria-hidden="true">↗</span></button>
+        <button data-demo="math" data-label="Can you solve this integral?" class="demo-card" aria-pressed="false"><span class="demo-index">02 <span>MATH</span></span><span class="demo-name">Can you solve this integral?</span><span class="demo-arrow" aria-hidden="true">↗</span></button>
+        <button data-demo="rocket" data-label="How does a rocket lift off? · 3D" class="demo-card" aria-pressed="false"><span class="demo-index">03 <span>SPACE · 3D</span></span><span class="demo-name">How does a rocket lift off?</span><span class="demo-arrow" aria-hidden="true">↗</span></button>
+        <button data-demo="leaf" data-label="Where does chlorophyll live?" class="demo-card" aria-pressed="false"><span class="demo-index">04 <span>BIOLOGY</span></span><span class="demo-name">Where does chlorophyll live?</span><span class="demo-arrow" aria-hidden="true">↗</span></button>
+        <button data-demo="gears" data-label="How do gears transfer motion? · 3D" class="demo-card" aria-pressed="false"><span class="demo-index">05 <span>MECHANICS · 3D</span></span><span class="demo-name">How do gears transfer motion?</span><span class="demo-arrow" aria-hidden="true">↗</span></button>
+      </div>
+    </section>
+
+    <section class="workspace" aria-label="Ask Saras">
+      <div id="chat" class="chat" aria-label="Questions and answers">
+        <section class="board panel" aria-label="Saras board">
+          <div class="board-heading">
+            <div>
+              <p class="eyebrow">Your explanation</p>
+              <h2 class="board-title" id="title">How a plane takes off</h2>
+            </div>
+            <button class="board-stop quiet-button" id="stop" disabled>Stop</button>
+          </div>
+          <p class="caption" id="caption" aria-live="polite">Choose a guided example, or ask Saras about your own screen.</p>
+          <ol class="steps" id="steps"></ol>
+          <div class="visual" id="visual"></div>
+        </section>
+      </div>
+
+      <aside class="control-panel panel" aria-label="Screen and voice controls">
+        <section class="screen-share" aria-labelledby="screen-title">
+          <div class="screen-heading">
+            <div>
+              <p class="eyebrow">Bring your question</p>
+              <h2 id="screen-title">Share a window or tab</h2>
+            </div>
+            <span class="share-icon" aria-hidden="true">▧</span>
+          </div>
+          <p class="screen-description">Choose a screen source, then ask Saras about what’s visible.</p>
+          <div id="screen-frame" class="screen-frame" hidden>
+            <video id="screen-preview" autoplay muted playsinline></video>
+            <canvas id="screen-markers" aria-hidden="true"></canvas>
+          </div>
+          <div class="share-actions"><button id="share" class="primary" type="button">Share screen</button><button id="stop-share" class="quiet-button" type="button" hidden>Stop sharing</button></div>
+          <p id="screen-status" role="status"><span class="status-dot" aria-hidden="true"></span> Screen sharing is off.</p>
+        </section>
+
+        <div class="panel-divider" aria-hidden="true"></div>
+
+        <form id="ask" class="ask-form">
+          <div class="ask-heading"><label for="question">Ask Saras</label><span class="key-hint"><kbd>Space</kbd> to talk</span></div>
+          <div class="question-row">
+            <input id="question" maxlength="4000" placeholder="Why does a steel ship float?" disabled>
+            <button id="send" class="primary" type="submit" disabled>Ask <span aria-hidden="true">↗</span></button>
+          </div>
+          <button id="record" class="hold-to-talk" type="button" disabled><span class="mic-icon" aria-hidden="true">●</span><span class="hold-label">Hold to talk</span><span class="hold-subtitle">Release to send</span></button>
+          <p class="hold-hint">Hold the button or Space while speaking.</p>
+          <p id="status" role="status">Checking live features…</p>
+        </form>
+
+        <form id="access-gate" class="access-gate" hidden>
+          <label for="access-code">Judge access code</label>
+          <div class="access-row"><input id="access-code" type="password" autocomplete="current-password" required><button class="primary" type="submit">Unlock</button></div>
+          <p id="access-status" role="status">Enter the access code to use live questions.</p>
+        </form>
+      </aside>
+    </section>
+
+    <details class="desktop-setup">
+      <summary id="desktop-title">Run the full Windows desktop edition</summary>
+      <div class="setup-content">
         <p>Docker Compose opens this browser showcase. The overlay, global hotkey, and screen capture run in your Windows desktop session through Electron. The submitted demo video shows that full desktop workflow.</p>
         <p><strong>Try the desktop app without keys.</strong> Install Node.js, open PowerShell in the cloned Saras repository, and run:</p>
         <pre><code>npm ci
@@ -37,51 +119,9 @@ npm run demo:desktop</code></pre>
 SARVAM_API_KEY=your_sarvam_key</code></pre>
         <p>From the repository root, run <code>npm run worker</code> in one PowerShell window and <code>npm start</code> in another. Look for Saras in the Windows tray and hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> to ask your first question.</p>
         <p>For live questions in this browser, copy <code>.env.example</code> to <code>.env</code>, add your API keys, and restart Docker Compose.</p>
-      </section>
-      <h2 class="examples-title">Sample questions you can ask</h2>
-      <p class="examples-note">The short answers below use prerecorded Hindi narration and demonstrate parts of the real Saras experience, including step-by-step working, animated explanations, and interactive 3D views. They play without API keys.</p>
-      <div class="actions">
-        <button data-demo="flight" class="primary">How does a plane fly?</button>
-        <button data-demo="math">Can you solve this integral?</button>
-        <button data-demo="rocket">How does a rocket lift off? · 3D</button>
-        <button data-demo="leaf">Where does chlorophyll live?</button>
-        <button data-demo="gears">How do gears transfer motion? · 3D</button>
       </div>
-    </section>
-    <div id="chat" aria-label="Questions and answers">
-      <section class="board" aria-label="Saras board">
-        <div class="board-heading"><h2 class="board-title" id="title">How a plane takes off</h2><button class="board-stop" id="stop" disabled>Stop</button></div>
-        <p class="caption" id="caption" aria-live="polite">Choose a sample question to see Saras explain it on the board.</p>
-        <ol class="steps" id="steps"></ol>
-        <div class="visual" id="visual"></div>
-      </section>
-    </div>
-    <section class="screen-share" aria-labelledby="screen-title">
-      <div class="screen-heading">
-        <div><h2 id="screen-title">Share a window or tab</h2><p>Choose a screen source, then ask Saras about what’s visible.</p></div>
-        <div class="actions"><button id="share" class="primary" type="button">Share screen</button><button id="stop-share" type="button" hidden>Stop sharing</button></div>
-      </div>
-      <div id="screen-frame" class="screen-frame" hidden>
-        <video id="screen-preview" autoplay muted playsinline></video>
-        <canvas id="screen-markers" aria-hidden="true"></canvas>
-      </div>
-      <p id="screen-status" role="status">Screen sharing is off.</p>
-    </section>
-    <form id="ask">
-      <label for="question">Ask Saras</label>
-      <div class="actions">
-        <input id="question" maxlength="4000" placeholder="Why does a steel ship float?" disabled>
-        <button id="send" type="submit" disabled>Ask</button>
-        <button id="record" class="hold-to-talk" type="button" disabled>Hold to talk</button>
-      </div>
-      <p class="hold-hint">Hold the button or Space while speaking. Release to send.</p>
-      <p id="status" role="status">Checking live features…</p>
-    </form>
-    <form id="access-gate" class="access-gate" hidden>
-      <label for="access-code">Judge access code</label>
-      <div class="actions"><input id="access-code" type="password" autocomplete="current-password" required><button class="primary" type="submit">Unlock live questions</button></div>
-      <p id="access-status" role="status">Enter the access code to use live questions.</p>
-    </form>
+    </details>
+    <footer>Made for curious minds <span aria-hidden="true">✳</span> Saras browser edition</footer>
   </main>
 </body>
 </html>
