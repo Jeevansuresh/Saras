@@ -71,7 +71,7 @@ const defaultConfiguration = {
   // so the transcript is ready right after release. The WAV upload stays as
   // the fallback.
   useLiveTranscription: true,
-  // Sarvam text-to-speech (bulbul). Replies with Devanagari use hi-IN,
+  // Sarvam text-to-speech (bulbul). Devanagari uses hi-IN, Tamil script uses ta-IN,
   // English-only replies use en-IN.
   textToSpeechModel: "bulbul:v3",
   textToSpeechSpeaker: "shubh",

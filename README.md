@@ -36,7 +36,7 @@ For a sharper, cropped question, **Ask about an area…** (**Ctrl + Alt + Shift 
 
 A teacher writes the working on the board and talks over it. Saras does the same, so maths is never read out as "x cubed minus x squared…".
 
-- **Speech and board are separate.** The voice explains the idea in Hindi/English. The working appears as clean maths (KaTeX) on a small board window. Each step is revealed when Saras starts the sentence about it.
+- **Speech and board are separate.** The voice explains the idea in Hindi or English. The working appears as clean maths (KaTeX) on a small board window. Each step is revealed when Saras starts the sentence about it.
 - **Captions show the formula.** While a maths step is being explained, the caption bubble shows that step rendered as a formula above the spoken words.
 - **Diagrams, animations and 3D.** When a picture explains better, Claude adds a card to the board. It can be an animated force diagram (a plane taking off, a ball thrown up, a block on a slope), a graph that draws itself, or a labelled diagram. With **3D diagrams** turned on in the tray (`useVisual3D`), it can also be a 3D model you can drag to rotate (a cone inside a cylinder, vectors, a molecule). 3D is off by default because those cards take longer to write, which delays the first spoken word. The animation changes phase as Saras speaks, so "now lift increases" happens on screen as you hear it.
 - **Screen marks.** Claude can circle, arrow, box or underline things on your real screen (orange-red marks) as it talks about them. They fade after about 9 seconds.
