@@ -98,7 +98,7 @@ From the repository root, run:
 docker compose up --build
 ```
 
-Open **http://localhost:8080**. The flight and math demos play without credentials or an environment file. The bundled examples include prerecorded Sarvam narration and captions. The browser demo does not capture your screen.
+Open **http://localhost:8080**. The browser demo includes a 3D rocket launch, 3D gears, a leaf-to-chlorophyll walkthrough, flight forces, and a worked integral. All five play without credentials or an environment file. The bundled examples include prerecorded Sarvam narration and captions. The browser demo does not capture your screen.
 
 Optional live questions: copy `.env.example` to `.env`, set `ANTHROPIC_API_KEY` for typed questions and `SARVAM_API_KEY` for microphone transcription, then rerun Compose. Browser microphone access needs localhost or HTTPS. The Windows desktop version below uses its existing `worker/.dev.vars` file and provides the desktop overlay, screen capture, and 3D board.
 

@@ -10,5 +10,17 @@
     "Pull the shared bracket outside. The numerator is now written as two factors, and the first one matches the denominator.",
     "Cancel the common factor wherever x is not one. That leaves x squared plus one. Now we can integrate each term separately.",
     "Use the power rule for x squared. The constant one integrates to x. Add the constant of integration, and the board shows the final answer."
+  ],
+  "rocket": [
+    "This is a space launch. At the start, the rocket is resting on the pad. Its weight pulls down, and the pad supports it.",
+    "At liftoff the rocket throws hot gas downward. The gas pushes the rocket upward. As the rocket climbs, the camera follows it so you can watch the motion from any angle."
+  ],
+  "leaf": [
+    "Start with a whole leaf. Follow the veins to the highlighted patch. Let's zoom in to see what that patch is made of.",
+    "Now we can see individual leaf cells. The small green structures are chloroplasts. Pick one of them and zoom in again.",
+    "Inside the chloroplast are stacks of thin membranes. Chlorophyll sits in these membranes, where it absorbs light. The plant uses that captured energy in photosynthesis."
+  ],
+  "gears": [
+    "Watch the two gears. Their teeth push against each other where they meet, so turning the large gear one way turns the small gear the other way. The small gear has half as many teeth, so it turns twice for each turn of the large gear."
   ]
 }

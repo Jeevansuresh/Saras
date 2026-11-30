@@ -19,20 +19,41 @@ jobs:
           test ! -e .env
           docker compose config --quiet
           docker compose up --build --wait --wait-timeout 90
-      - name: Verify home, credentials status and both demos
+      - name: Verify home, credentials status, demos and narration
         run: |
-          curl --fail --silent http://localhost:8080/ | grep -F 'Learn by asking.'
+          curl --fail --silent http://localhost:8080/ | grep -F 'Sample questions you can ask'
           curl --fail --silent http://localhost:8080/api/status | jq -e '.chat == false and .voice == false'
-          for demo in flight math; do
-            card="$(curl --fail --silent "http://localhost:8080/api/demo?id=$demo" | jq -er '.events[] | select(.type == "visual") | .url')"
-            curl --fail --silent "http://localhost:8080$card" | grep -E '<canvas|Saras\.stage' >/dev/null
-            mapfile -t clips < <(curl --fail --silent "http://localhost:8080/api/demo?id=$demo" | jq -er '.narration[].audio')
-            if [[ "$demo" == flight ]]; then test "${#clips[@]}" = 3; else test "${#clips[@]}" = 5; fi
+          for demo in flight math rocket leaf gears; do
+            reply="$(curl --fail --silent "http://localhost:8080/api/demo?id=$demo")"
+            case "$demo" in
+              flight|leaf) expected=3 ;;
+              math) expected=5 ;;
+              rocket) expected=2 ;;
+              gears) expected=1 ;;
+            esac
+            jq -e --argjson expected "$expected" '.narration | length == $expected' <<< "$reply"
+            if [[ "$demo" == rocket || "$demo" == gears ]]; then
+              jq -e '[.events[] | select(.type == "scene" and .command.op == "part")] | length >= 2' <<< "$reply"
+              if [[ "$demo" == rocket ]]; then
+                jq -e 'any(.events[]; .type == "scene" and .command.op == "animate" and .command.follow)' <<< "$reply"
+              fi
+            else
+              mapfile -t cards < <(jq -er '.events[] | select(.type == "visual") | .url' <<< "$reply")
+              test "${#cards[@]}" -gt 0
+              for card in "${cards[@]}"; do
+                curl --fail --silent "http://localhost:8080$card" | grep -E '<canvas|Saras\.stage' >/dev/null
+              done
+            fi
+            mapfile -t clips < <(jq -er '.narration[].audio' <<< "$reply")
             for clip in "${clips[@]}"; do
               curl --fail --silent "http://localhost:8080$clip" --output clip.mp3
               test -s clip.mp3
             done
           done
+          curl --fail --silent http://localhost:8080/scene | grep -F 'type="module"'
+          curl --fail --silent http://localhost:8080/scene-lib/engine.js --output scene-engine.js
+          curl --fail --silent http://localhost:8080/scene-lib/three/build/three.module.js --output three.js
+          test -s scene-engine.js && test -s three.js
           code="$(curl --silent --output ask.json --write-out '%{http_code}' -X POST http://localhost:8080/api/ask)"
           test "$code" = 503
           jq -e '.error == "key not set"' ask.json

@@ -9,6 +9,8 @@ const status = byId("status");
 const record = byId("record");
 let playback;
 let frame;
+let sceneFrame;
+let pendingScene;
 let cueIndex;
 let queuedCues;
 let recorder;
@@ -25,7 +27,8 @@ async function request(url, options) {
 function resetBoard() {
   steps.replaceChildren();
   visual.replaceChildren();
-  frame = null;
+  frame = sceneFrame = null;
+  pendingScene = [];
 }
 
 function showCard(url, name) {
@@ -34,6 +37,7 @@ function showCard(url, name) {
   card.setAttribute("sandbox", "allow-scripts");
   card.src = url;
   visual.replaceChildren(card);
+  sceneFrame = null;
   frame = card;
   cueIndex = 0;
   const pending = [];
@@ -45,7 +49,29 @@ function showCard(url, name) {
   });
 }
 
+function revealScene(command) {
+  if (!sceneFrame) {
+    sceneFrame = document.createElement("iframe");
+    sceneFrame.title = "Interactive 3D model";
+    sceneFrame.setAttribute("sandbox", "allow-scripts");
+    sceneFrame.className = "scene";
+    sceneFrame.src = "/scene";
+    visual.replaceChildren(sceneFrame);
+    pendingScene = [];
+    frame = null;
+  }
+  if (command.op === "begin") title.textContent = command.title;
+  const message = { type: "scene-command", command };
+  if (pendingScene) pendingScene.push(message);
+  else sceneFrame.contentWindow.postMessage(message, "*");
+}
+
 window.addEventListener("message", (event) => {
+  if (sceneFrame && event.source === sceneFrame.contentWindow && event.data?.type === "scene-ready") {
+    for (const message of pendingScene || []) sceneFrame.contentWindow.postMessage(message, "*");
+    pendingScene = null;
+    return;
+  }
   if (event.source !== frame?.contentWindow || event.data?.type !== "saras-resize") return;
   const height = Number(event.data.height);
   if (Number.isFinite(height)) frame.style.height = Math.min(620, Math.max(120, height)) + "px";
@@ -60,6 +86,7 @@ function reveal(event) {
     steps.append(row);
   }
   if (event.type === "visual") showCard(event.url, event.title || "Diagram");
+  if (event.type === "scene") revealScene(event.command);
   if (event.type === "cue" && frame) {
     const cue = { type: "saras-cue", index: cueIndex++, name: event.name };
     if (queuedCues) queuedCues.push(cue);

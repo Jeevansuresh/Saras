@@ -5,11 +5,12 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { parseReply } = require("../src/visuals/replyParser");
 const demoNarration = require("./demo-narration.json");
+const additionalDemos = require("./additional-demos.cjs");
 const { boardDemoReply, planeDemoReply } = require("../src/visuals/demoReply");
 const { buildSystemPrompt } = require("../src/systemPrompt");
 
 const root = path.resolve(__dirname, "..");
-const demos = { math: boardDemoReply, flight: planeDemoReply };
+const demos = { math: boardDemoReply, flight: planeDemoReply, ...additionalDemos };
 const env = {
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY?.trim(),
   SARVAM_API_KEY: process.env.SARVAM_API_KEY?.trim(),
@@ -96,8 +97,25 @@ async function main() {
 <style>body{margin:12px;font:15px system-ui;color:#222620}canvas,svg{max-width:100%;height:auto}</style>
 <script>${inlineScript(katex)}</script><script>${inlineScript(helper)}</script><body>${html}</body>`);
         }
+        if (route === "/scene") {
+          response.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'",
+          });
+          return response.end(`<!doctype html><meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"/scene-lib/three/build/three.module.js","three/addons/":"/scene-lib/three/examples/jsm/"}}</script>
+<body><script type="module" src="/scene-lib/engine.js"></script></body>`);
+        }
+        if (route === "/scene-lib/engine.js" ||
+          /^\/scene-lib\/three\/(?:build\/three\.module\.js|examples\/jsm\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js)$/.test(route)) {
+          const filename = route === "/scene-lib/engine.js" ? "src/visuals/cardlib/scene-engine.js"
+            : "node_modules/" + route.slice("/scene-lib/".length);
+          const data = await fs.readFile(path.join(root, filename));
+          response.writeHead(200, { "content-type": "application/javascript", "access-control-allow-origin": "*" });
+          return response.end(data);
+        }
         const font = /^\/fonts\/(KaTeX_[A-Za-z0-9_-]+\.woff2?)$/.exec(route);
-        const audio = /^\/audio\/((?:flight-[1-3]|math-[1-5])\.mp3)$/.exec(route);
+        const audio = /^\/audio\/((?:flight-[1-3]|math-[1-5]|rocket-[1-2]|leaf-[1-3]|gears-1)\.mp3)$/.exec(route);
         const asset = assets.get(route)
           || (font && ["node_modules/katex/dist/fonts/" + font[1], "font/woff2"])
           || (audio && ["web/audio/" + audio[1], "audio/mpeg"]);
