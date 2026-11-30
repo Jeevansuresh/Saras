@@ -259,10 +259,12 @@ async function handleAsk(req, res, env, inlineCards, rateLimitEnabled, streaming
     content.push({ type: "text", text: imageLabel(image) });
   }
   content.push({ type: "text", text: question });
-  const result = await callWorker("chat", "application/json", JSON.stringify({
-    model: env.SARAS_MODEL || "claude-sonnet-5-5", max_tokens: 6000, stream: streaming,
-    system: buildSystemPrompt(), messages: [{ role: "user", content }],
-  }), env);
+  const model = env.SARAS_MODEL || "claude-sonnet-5-5";
+  const chatRequest = { model, max_tokens: 6000, stream: streaming, system: buildSystemPrompt(), messages: [{ role: "user", content }] };
+  // Same as the desktop app: Sonnet 5.5 thinks by default, which delays the
+  // first word by half a minute, so only let it think between tool calls.
+  if (/sonnet-5-5/.test(model)) chatRequest.thinking = { type: "between_tools" };
+  const result = await callWorker("chat", "application/json", JSON.stringify(chatRequest), env);
   if (streaming) return streamAskResult(result, res, image, inlineCards);
   if (!result.ok) return sendJson(res, 502, { error: "The answer service is unavailable. Check the server configuration." });
   const message = await result.json();
