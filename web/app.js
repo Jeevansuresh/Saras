@@ -18,6 +18,15 @@ function bindBoard(section) {
   stop.addEventListener("click", stopPlayback);
 }
 bindBoard(board);
+
+// The chat scrolls on its own. It follows new steps like a chat app unless the
+// learner has scrolled up to read an earlier answer.
+const chat = byId("chat");
+let followChat = true;
+chat.addEventListener("scroll", () => { followChat = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120; });
+function scrollChatToEnd() {
+  if (followChat) chat.scrollTop = chat.scrollHeight;
+}
 const status = byId("status");
 const record = byId("record");
 const preview = byId("screen-preview");
@@ -113,7 +122,9 @@ function newBoard() {
   board.after(next);
   bindBoard(next);
   resetBoard();
-  next.scrollIntoView({ behavior: "smooth", block: "start" });
+  followChat = true;
+  chat.scrollTop = chat.scrollHeight;
+  chat.scrollIntoView({ block: "nearest" });
 }
 
 // Shows what Saras has said in full colour and the rest of the answer faded,
@@ -125,6 +136,7 @@ function setCaption(said, unsaid = "") {
   unsaidPart.className = "unsaid";
   unsaidPart.textContent = unsaid;
   caption.replaceChildren(saidPart, unsaidPart);
+  scrollChatToEnd();
 }
 
 function showCard(url, name, documentHtml = null) {
@@ -185,6 +197,7 @@ function reveal(event) {
   if (event.type === "visual") showCard(event.url, event.title || "Diagram", event.document || null);
   if (event.type === "scene") revealScene(event.command);
   if (event.type === "mark") addScreenMarker({ type: "mark", ...event, frameSize: currentFrameSize });
+  if (["step", "visual", "scene"].includes(event.type)) scrollChatToEnd();
   if (event.type === "cue" && frame) {
     const cue = { type: "saras-cue", index: cueIndex++, name: event.name };
     if (queuedCues) queuedCues.push(cue);
@@ -402,50 +415,110 @@ function stopPlayback() {
   stop.disabled = true;
 }
 
+// Splits text into sentence-sized pieces for speech. Returns the end offset of
+// each piece between `from` and the end of `text`; with `finished` false, the
+// unfinished last sentence is left for later.
+function sentenceCuts(text, from, finished) {
+  const cuts = [];
+  const sentenceEnd = /[.!?।]+["')\]]*\s+|\n+/g;
+  sentenceEnd.lastIndex = from;
+  let match;
+  while ((match = sentenceEnd.exec(text))) {
+    const cut = match.index + match[0].length;
+    if (cut - (cuts.at(-1) ?? from) >= 40) cuts.push(cut);
+  }
+  if (finished && text.length > (cuts.at(-1) ?? from)) cuts.push(text.length);
+  return cuts;
+}
+
 async function play(load, heading) {
   stopPlayback();
   const current = new AbortController();
+  const { signal } = current;
   playback = current;
   newBoard();
   stop.disabled = false;
   title.textContent = heading;
   setCaption("", "Preparing the board…");
+
+  // Live answers are spoken while they are still being written, the way the
+  // desktop app does it: each finished sentence is sent to Sarvam at once and
+  // played in order. The board catches up as the speech reaches each step.
+  const live = { text: "", queued: 0, speaking: 0, chain: Promise.resolve(), events: null, revealed: 0, currentFrom: 0 };
+  const revealUpTo = (position) => {
+    while (live.events && live.revealed < live.events.length && live.events[live.revealed].offset <= position) {
+      reveal(live.events[live.revealed++]);
+    }
+  };
+  const speakPiece = (from, to) => {
+    const clipPromise = fetchSpeech(live.text.slice(from, to), signal);
+    live.chain = live.chain.then(async () => {
+      if (signal.aborted) return;
+      revealUpTo(from);
+      const clip = await clipPromise;
+      if (signal.aborted) return;
+      live.currentFrom = from;
+      live.speaking = to;
+      setCaption(live.text.slice(0, to), live.text.slice(to));
+      await narrate(live.text.slice(from, to), signal, clip ? { ...clip, voiced: true } : null);
+    });
+  };
+  const onProgress = (text) => {
+    if (signal.aborted || !text.startsWith(live.text.slice(0, live.queued))) return;
+    live.text = text;
+    for (const cut of sentenceCuts(text, live.queued, false)) {
+      speakPiece(live.queued, cut);
+      live.queued = cut;
+    }
+    setCaption(text.slice(0, live.speaking), text.slice(live.speaking));
+    status.textContent = "Saras is thinking…";
+  };
+
   try {
-    const reply = await load(current.signal);
-    let offset = 0;
-    let clipIndex = 0;
-    // Live answers have no recorded narration: fetch Sarvam's voice for every
-    // part at once so each is ready by the time the board reaches it.
-    const voiced = new Map();
-    if (!reply.narration) {
-      let start = 0;
-      for (const end of [...reply.events.map((event) => event.offset), reply.speakable.length]) {
-        if (end > start) voiced.set(start, fetchSpeech(reply.speakable.slice(start, end), current.signal));
-        start = Math.max(start, end);
+    const reply = await load(signal, onProgress);
+    if (reply.narration) {
+      // Recorded demos: play each recorded clip, then reveal the next step.
+      let offset = 0;
+      let clipIndex = 0;
+      const narrateThrough = async (end) => {
+        const text = reply.speakable.slice(offset, end);
+        if (!text.trim()) return;
+        const clip = reply.narration[clipIndex++];
+        setCaption((clip?.text || text).trim());
+        return narrate(text, signal, clip);
+      };
+      for (const event of reply.events) {
+        await narrateThrough(event.offset);
+        if (signal.aborted) return;
+        reveal(event);
+        offset = event.offset;
       }
+      if (!signal.aborted) await narrateThrough(reply.speakable.length);
+      return;
     }
-    const narrateThrough = async (end) => {
-      const text = reply.speakable.slice(offset, end);
-      if (!text.trim()) return;
-      const clip = reply.narration ? reply.narration[clipIndex++] : await voiced.get(offset);
-      if (current.signal.aborted) return;
-      if (reply.narration) setCaption((clip?.text || text).trim());
-      else setCaption(reply.speakable.slice(0, end), reply.speakable.slice(end));
-      return narrate(text, current.signal, clip && !clip.text ? { ...clip, voiced: true } : clip);
-    };
-    for (const event of reply.events) {
-      await narrateThrough(event.offset);
-      if (current.signal.aborted) return;
-      reveal(event);
-      offset = event.offset;
+
+    // The full answer is in. Keep what is already queued, and queue the rest,
+    // also breaking at each board step so steps appear as they are reached.
+    if (!reply.speakable.startsWith(live.text.slice(0, live.queued))) live.queued = 0;
+    live.text = reply.speakable;
+    live.events = reply.events;
+    revealUpTo(live.currentFrom);
+    let from = live.queued;
+    const stepOffsets = reply.events.map((event) => event.offset).filter((offset) => offset > from);
+    for (const cut of sentenceCuts(live.text, from, true)) {
+      for (const stepOffset of stepOffsets) {
+        if (stepOffset > from && stepOffset < cut) { speakPiece(from, stepOffset); from = stepOffset; }
+      }
+      speakPiece(from, cut);
+      from = cut;
     }
-    if (!current.signal.aborted) {
-      await narrateThrough(reply.speakable.length);
-      if (!reply.narration && !current.signal.aborted) setCaption(reply.speakable);
-      if (reply.pointing?.coordinate) addScreenMarker({ type: "point", ...reply.pointing, frameSize: reply.frameSize });
-    }
+    await live.chain;
+    if (signal.aborted) return;
+    revealUpTo(Infinity);
+    setCaption(live.text);
+    if (reply.pointing?.coordinate) addScreenMarker({ type: "point", ...reply.pointing, frameSize: reply.frameSize });
   } catch (error) {
-    if (!current.signal.aborted) {
+    if (!signal.aborted) {
       caption.textContent = error.message;
       status.textContent = error.message;
     }
@@ -457,22 +530,22 @@ async function play(load, heading) {
 function ask(question, image) {
   clearScreenMarkers();
   currentFrameSize = null;
-  const send = (signal, frameImage) => requestStream("/api/ask", {
+  const send = (signal, frameImage, onProgress) => requestStream("/api/ask", {
     signal,
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ question, ...(frameImage ? { image: { base64: frameImage.base64, width: frameImage.width, height: frameImage.height } } : {}) }),
-  }, (progress) => { setCaption("", progress); status.textContent = "Saras is thinking…"; });
-  return play(async (signal) => {
+  }, onProgress);
+  return play(async (signal, onProgress) => {
     try {
-      const reply = await send(signal, image);
+      const reply = await send(signal, image, onProgress);
       currentFrameSize = reply.frameSize || null;
       return reply;
     } catch (error) {
       if (error.status !== 413 || !image) throw error;
       status.textContent = "Resizing the frame and retrying…";
       image = await shrinkFrame(image);
-      const reply = await send(signal, image);
+      const reply = await send(signal, image, onProgress);
       currentFrameSize = reply.frameSize || null;
       return reply;
     }
