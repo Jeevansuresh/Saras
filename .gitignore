@@ -12,3 +12,4 @@ board-smoke*.png
 .env.*
 !.env.example
 submission/*.mp4
+web/lib/worker.mjs

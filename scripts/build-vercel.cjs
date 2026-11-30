@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { stripTypeScriptTypes } = require("node:module");
 
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, "dist");
@@ -22,7 +23,9 @@ async function main() {
   await copy(path.join(root, "node_modules/three/build/three.module.js"), path.join(output, "scene-lib/three/build/three.module.js"));
   await copy(path.join(root, "node_modules/three/examples/jsm"), path.join(output, "scene-lib/three/examples/jsm"));
   await fs.copyFile(path.join(root, "src/visuals/cardlib/scene-engine.js"), path.join(output, "scene-lib/engine.js"));
-  console.log("Built Saras web assets in dist/");
+  const workerSource = await fs.readFile(path.join(root, "worker/src/index.ts"), "utf8");
+  await fs.writeFile(path.join(root, "web/lib/worker.mjs"), stripTypeScriptTypes(workerSource));
+  console.log("Built Saras web assets in dist/ and web/lib/worker.mjs");
 }
 
 main().catch((error) => {

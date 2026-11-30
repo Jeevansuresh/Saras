@@ -17,7 +17,10 @@ const RATE_WINDOW_SECONDS = 60 * 60;
 const demos = { math: boardDemoReply, flight: planeDemoReply, ...additionalDemos };
 const cards = new Map();
 const localRequests = new Map();
-const workerURL = pathToFileURL(path.join(ROOT, "worker/src/index.ts"));
+// Vercel's Node cannot load TypeScript, so its build writes a plain JavaScript
+// copy of the worker (scripts/build-vercel.cjs). Docker loads the .ts directly.
+const compiledWorker = path.join(__dirname, "worker.mjs");
+const workerURL = pathToFileURL(require("node:fs").existsSync(compiledWorker) ? compiledWorker : path.join(ROOT, "worker/src/index.ts"));
 let warnedLocalLimiter = false;
 
 function sendJson(res, status, body, headers = {}) {
