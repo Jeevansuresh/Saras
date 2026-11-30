@@ -785,6 +785,8 @@ async function beginVoiceHold() {
     return;
   }
   holdActive = true;
+  // Like the desktop app, starting to talk interrupts the answer being spoken.
+  stopPlayback();
   releasedFrame = null;
   releaseCapturePromise = null;
   record.classList.add("recording");
