@@ -67,21 +67,41 @@ function reveal(event) {
   }
 }
 
-function narrate(text, signal) {
-  const words = text.trim();
+function narrate(text, signal, clip) {
+  const words = (clip?.text || text).trim();
   if (!words) return Promise.resolve();
   caption.textContent = words;
   return new Promise((resolve) => {
     const duration = Math.max(850, Math.min(16000, words.length * 58));
     let timer;
+    let audio;
+    let utterance;
     const finish = () => {
+      if (audio) {
+        audio.onended = audio.onerror = null;
+        audio.pause();
+      }
+      if (utterance) utterance.onend = utterance.onerror = null;
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
       resolve();
     };
     signal.addEventListener("abort", finish, { once: true });
-    if ("speechSynthesis" in window && !new URLSearchParams(location.search).has("silent")) {
+    const silent = new URLSearchParams(location.search).has("silent");
+    if (clip && !silent) {
+      const useCaptions = () => {
+        if (signal.aborted) return;
+        clearTimeout(timer);
+        timer = setTimeout(finish, duration);
+      };
+      audio = new Audio(clip.audio);
+      audio.onended = finish;
+      audio.onerror = useCaptions;
+      timer = setTimeout(finish, 25000);
+      audio.play().catch(useCaptions);
+    } else if (!clip && !silent && "speechSynthesis" in window) {
       const line = new SpeechSynthesisUtterance(words);
+      utterance = line;
       line.lang = /[\u0b80-\u0bff]/u.test(words) ? "ta-IN" : "en-IN";
       line.onend = finish;
       line.onerror = () => { clearTimeout(timer); timer = setTimeout(finish, duration); };
@@ -109,13 +129,19 @@ async function play(load, heading) {
   try {
     const reply = await load(current.signal);
     let offset = 0;
+    let clipIndex = 0;
+    const narrateThrough = (end) => {
+      const text = reply.speakable.slice(offset, end);
+      if (!text.trim()) return Promise.resolve();
+      return narrate(text, current.signal, reply.narration?.[clipIndex++]);
+    };
     for (const event of reply.events) {
-      await narrate(reply.speakable.slice(offset, event.offset), current.signal);
+      await narrateThrough(event.offset);
       if (current.signal.aborted) return;
       reveal(event);
       offset = event.offset;
     }
-    if (!current.signal.aborted) await narrate(reply.speakable.slice(offset), current.signal);
+    if (!current.signal.aborted) await narrateThrough(reply.speakable.length);
   } catch (error) {
     if (!current.signal.aborted) caption.textContent = error.message;
   } finally {

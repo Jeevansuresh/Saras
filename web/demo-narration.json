@@ -1,0 +1,14 @@
+{
+  "flight": [
+    "Watch the airplane on the runway. The engines push it forward. Air resistance pushes back. The engines push harder, so the airplane speeds up.",
+    "As the airplane gets faster, its wings generate more lift. Watch the green arrow grow. The airplane is still on the runway while the wings are building lift.",
+    "At takeoff, the pilot raises the nose. The wings generate enough lift for the airplane to leave the runway. Watch the airplane climb."
+  ],
+  "math": [
+    "Start with the fraction inside the integral. Rather than divide the entire numerator, look for a factor it shares with the denominator.",
+    "Group the first two terms and the last two terms. In the first group, pull out x squared. Both groups now contain the same bracket.",
+    "Pull the shared bracket outside. The numerator is now written as two factors, and the first one matches the denominator.",
+    "Cancel the common factor wherever x is not one. That leaves x squared plus one. Now we can integrate each term separately.",
+    "Use the power rule for x squared. The constant one integrates to x. Add the constant of integration, and the board shows the final answer."
+  ]
+}

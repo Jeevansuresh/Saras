@@ -8,6 +8,9 @@ header span, #status { color: #54564a; }
 .intro { margin: 28px 0 22px; }
 h1 { font: 600 clamp(2.2rem, 6vw, 4.3rem)/1.05 Georgia, serif; margin: 0; }
 .intro p { margin: 10px 0 17px; }
+.screen-disclosure { padding: 12px 14px; background: #e9e5d7; border-left: 3px solid #75674a; }
+.examples-title { margin-top: 22px; }
+.intro .examples-note { margin: 4px 0 12px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 button, input { font: inherit; padding: 7px 13px; border-radius: 8px; border: 1px solid #bbb6a6; }
 button { cursor: pointer; background: #fffdf5; color: #222620; }

@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { parseReply } = require("../src/visuals/replyParser");
+const demoNarration = require("./demo-narration.json");
 const { boardDemoReply, planeDemoReply } = require("../src/visuals/demoReply");
 const { buildSystemPrompt } = require("../src/systemPrompt");
 
@@ -77,7 +78,11 @@ async function main() {
         if (route === "/api/demo") {
           const id = url.searchParams.get("id");
           return Object.hasOwn(demos, id)
-            ? json(response, 200, prepareReply(demos[id])) : json(response, 404, { error: "Demo not found" });
+            ? json(response, 200, {
+                ...prepareReply(demos[id]),
+                narration: demoNarration[id].map((text, index) => ({ text, audio: `/audio/${id}-${index + 1}.mp3` })),
+              })
+            : json(response, 404, { error: "Demo not found" });
         }
         if (route.startsWith("/card/")) {
           const html = cards.get(route.slice(6));
@@ -92,7 +97,10 @@ async function main() {
 <script>${inlineScript(katex)}</script><script>${inlineScript(helper)}</script><body>${html}</body>`);
         }
         const font = /^\/fonts\/(KaTeX_[A-Za-z0-9_-]+\.woff2?)$/.exec(route);
-        const asset = assets.get(route) || (font && ["node_modules/katex/dist/fonts/" + font[1], "font/woff2"]);
+        const audio = /^\/audio\/((?:flight-[1-3]|math-[1-5])\.mp3)$/.exec(route);
+        const asset = assets.get(route)
+          || (font && ["node_modules/katex/dist/fonts/" + font[1], "font/woff2"])
+          || (audio && ["web/audio/" + audio[1], "audio/mpeg"]);
         if (asset) {
           const data = await fs.readFile(path.join(root, asset[0]));
           response.writeHead(200, { "content-type": asset[1], "x-content-type-options": "nosniff" });

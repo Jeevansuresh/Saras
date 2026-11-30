@@ -15,15 +15,17 @@
     <header><strong>Saras</strong><span>Visual tutor</span></header>
     <section class="intro">
       <h1>Learn by asking.</h1>
-      <p>Ask in Tamil or English, then follow the explanation on the board.</p>
+      <p class="screen-disclosure"><strong>Screen monitoring disclosure.</strong> Saras for Windows is an on-demand screen monitoring app. It captures your screen when you ask a question so it can explain what you’re looking at. It does not continuously watch or record your screen. This browser demo does not capture your screen.</p>
+      <h2 class="examples-title">Sample questions you can ask</h2>
+      <p class="examples-note">Choose an example to play a prerecorded explanation. No API keys required.</p>
       <div class="actions">
-        <button data-demo="flight" class="primary">Play flight demo</button>
-        <button data-demo="math">Try the math demo</button>
+        <button data-demo="flight" class="primary">How does a plane fly?</button>
+        <button data-demo="math">Can you solve this integral?</button>
       </div>
     </section>
     <section class="board" aria-label="Saras board">
       <div class="board-heading"><h2 id="title">How a plane takes off</h2><button id="stop" disabled>Stop</button></div>
-      <p id="caption" aria-live="polite">Play the demo to see how thrust, drag, lift, and weight change during takeoff.</p>
+      <p id="caption" aria-live="polite">Choose a sample question to see Saras explain it on the board.</p>
       <ol id="steps"></ol>
       <div id="visual"></div>
     </section>
