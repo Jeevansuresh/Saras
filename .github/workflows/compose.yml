@@ -57,7 +57,7 @@ jobs:
           curl --fail --silent http://localhost:8080/scene-lib/engine.js --output scene-engine.js
           curl --fail --silent http://localhost:8080/scene-lib/three/build/three.module.js --output three.js
           test -s scene-engine.js && test -s three.js
-          code="$(curl --silent --output ask.json --write-out '%{http_code}' -X POST http://localhost:8080/api/ask)"
+          code="$(curl --silent --output ask.json --write-out '%{http_code}' -X POST http://localhost:8080/api/ask -H 'content-type: application/json' --data '{"question":"hello"}')"
           test "$code" = 503
           jq -e '.error == "key not set"' ask.json
       - name: Container logs
